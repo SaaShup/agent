@@ -54,6 +54,35 @@ test('transfer helpers mask the image data volume and clean up if startup fails'
   }
 });
 
+test('transfer helper starts and executes commands, reporting failures', async () => {
+  const previousHostname = process.env.HOSTNAME;
+  process.env.HOSTNAME = 'agent-test';
+  let exitCode = 0, output = 'EMPTY', command;
+  const container = {
+    start: async () => {},
+    exec: async options => {
+      command = options;
+      return { start: async () => Readable.from([Buffer.from(output)]), inspect: async () => ({ ExitCode: exitCode }) };
+    },
+  };
+  const manager = new Volumes({
+    getContainer: () => ({ inspect: async () => ({ Config: { Image: 'agent-image' } }) }),
+    createContainer: async () => container,
+  }, {});
+  try {
+    assert.equal(await manager.helper('source'), container);
+    assert.equal((await manager.helperExec(container, 'check')).toString(), 'EMPTY');
+    assert.deepEqual(command.Cmd, ['/bin/sh', '-c', 'check']);
+    exitCode = 1;
+    await assert.rejects(manager.helperExec(container, 'check'), /Volume helper command failed: EMPTY/);
+    output = '';
+    await assert.rejects(manager.helperExec(container, 'check'), /unknown error/);
+  } finally {
+    if (previousHostname === undefined) delete process.env.HOSTNAME;
+    else process.env.HOSTNAME = previousHostname;
+  }
+});
+
 test('restore creates an absent destination and cleans its helper after download and archive failures', async () => {
   const created = [], removed = [];
   const manager = new Volumes({ listVolumes: async () => ({ Volumes: [] }), createVolume: async input => created.push(input) }, {});

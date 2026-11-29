@@ -32,7 +32,11 @@ export async function browseFiles(root, requested = '') {
   } else throw Error('Only regular files and directories can be opened');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try { console.log(JSON.stringify(await browseFiles('/source', process.argv[2] || ''))); }
+export async function runBrowser(root, requested) {
+  try { console.log(JSON.stringify(await browseFiles(root, requested || ''))); }
   catch (error) { console.log(JSON.stringify({ error: error.code === 'ENOENT' ? 'File or directory not found' : error.message })); process.exitCode = 1; }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await runBrowser('/source', process.argv[2]);
 }

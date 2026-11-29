@@ -3,8 +3,39 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, symlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { browseFiles } from '../../src/volume-browser.js';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { browseFiles, runBrowser } from '../../src/volume-browser.js';
 import { Volumes } from '../../src/volumes.js';
+
+test('browser command-line entry reports an error as JSON', () => {
+  const script = fileURLToPath(new URL('../../src/volume-browser.js', import.meta.url));
+  const result = spawnSync(process.execPath, [script, '../invalid'], { encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.ok(JSON.parse(result.stdout).error);
+});
+
+test('browser command reports listings and errors as JSON', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'volume-browser-cli-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const output = [];
+  const originalLog = console.log, originalExitCode = process.exitCode;
+  console.log = value => output.push(JSON.parse(value));
+  try {
+    await runBrowser(root);
+    await runBrowser(root, 'missing');
+    await runBrowser(root, '../invalid');
+    assert.deepEqual(output, [
+      { type: 'directory', entries: [], truncated: false },
+      { error: 'File or directory not found' },
+      { error: 'Invalid path' },
+    ]);
+    assert.equal(process.exitCode, 1);
+  } finally {
+    console.log = originalLog;
+    process.exitCode = originalExitCode;
+  }
+});
 
 test('volume browser lists folders and previews text, refusing traversal and symlinks', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'volume-browser-'));
