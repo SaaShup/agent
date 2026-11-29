@@ -27,9 +27,13 @@ test('volume transfer leaves the source running, transfers archive and rejects u
   manager.helperExec = async () => Buffer.from(empty ? 'EMPTY' : 'NOT_EMPTY');
   manager.fetchArchive = async () => Readable.from([gzipSync('tar content')]);
   const backup = await manager.backup('source');
+  assert.equal(new Date(backup.created_at).toISOString(), backup.created_at);
+  assert.equal(Date.parse(backup.expires) - Date.parse(backup.created_at), 3600000);
   assert.deepEqual(actions, ['archive', 'remove']);
   assert.equal(running, true);
   const metadata = await manager.downloadBackup(backup.backup_id);
+  assert.equal(metadata.id, backup.backup_id);
+  assert.equal(metadata.created_at, backup.created_at);
   assert.equal(gunzipSync(await readFile(metadata.filename)).toString(), 'tar content');
   assert.deepEqual(await manager.restore('destination', 'http://example.test/backup'), { name: 'destination', restored: true });
   assert.equal(extracted, 'tar content');

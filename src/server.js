@@ -174,7 +174,7 @@ export function createServer(agent, tlsOptions) {
         const protocol = ['http', 'https'].includes(forwardedProtocol) ? forwardedProtocol : tlsOptions ? 'https' : 'http';
         const host = req.headers.host || `localhost:${req.socket.localPort || 1880}`;
         const url = new URL(result.download_path, `${protocol}://${host}`).toString();
-        return send(res, 200, { url });
+        return send(res, 200, { url, backup_id: result.backup_id, created_at: result.created_at });
       }
       if (route === '/api/engine/volumes/restore') {
         if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return send(res, 405, { message: 'Volume restore requires POST' }); }

@@ -49,7 +49,7 @@ Content-Type: application/json
 {"data":{"name":"source-volume"}}
 ```
 
-The response contains an absolute `url` to the archive, which expires one hour after creation. Attached containers remain running. Files modified during backup may produce an inconsistent archive; stop or quiesce the application first if it needs a consistent backup.
+The response contains an absolute `url` to the archive, its `backup_id`, and its `created_at` timestamp in ISO 8601 UTC format. The archive expires one hour after creation. Attached containers remain running. Files modified during backup may produce an inconsistent archive; stop or quiesce the application first if it needs a consistent backup.
 
 ### Download a backup
 

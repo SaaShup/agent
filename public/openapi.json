@@ -251,11 +251,11 @@
               }
             }
           },
-          "403": {
-            "description": "The agent cannot recreate its own container"
-          },
           "400": {
             "description": "Invalid resource limits: memory_limit must be 0 or a safe integer of at least 6 MiB in bytes; cpu_limit must be 0 or a positive numeric CPU core count representable in safe integer nanocpus."
+          },
+          "403": {
+            "description": "The agent cannot recreate its own container"
           }
         },
         "summary": "Operate or recreate a container",
@@ -2227,12 +2227,23 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "url"
+                    "url",
+                    "backup_id",
+                    "created_at"
                   ],
                   "properties": {
                     "url": {
                       "type": "string",
                       "format": "uri"
+                    },
+                    "backup_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Backup creation time in UTC"
                     }
                   }
                 }

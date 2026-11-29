@@ -245,9 +245,11 @@ export class Volumes {
       const archive = await helper.getArchive({ path: '/source/.' });
       try { await pipeline(archive, createGzip({ level: 6 }), createWriteStream(filename, { mode: 0o600 })); } catch (error) { await unlink(filename).catch(() => {}); throw error; }
       const info = await stat(filename);
-      const expires = new Date(Date.now() + 60 * 60 * 1000).toISOString();
-      await writeFile(path.join(this.backupDirectory(), `${id}.json`), JSON.stringify({ id, name: input.name, filename, size: info.size, expires }), { mode: 0o600 });
-      return { backup_id: id, name: input.name, size: info.size, expires, download_path: `/api/volumes/backups/${encodeURIComponent(id)}/download` };
+      const created = Date.now();
+      const created_at = new Date(created).toISOString();
+      const expires = new Date(created + 60 * 60 * 1000).toISOString();
+      await writeFile(path.join(this.backupDirectory(), `${id}.json`), JSON.stringify({ id, name: input.name, filename, size: info.size, created_at, expires }), { mode: 0o600 });
+      return { backup_id: id, created_at, name: input.name, size: info.size, expires, download_path: `/api/volumes/backups/${encodeURIComponent(id)}/download` };
     } finally { await helper.remove({ force: true, v: true }).catch(() => {}); }
   }
   writeError(message) { console.error(JSON.stringify({ name: 'agent-volume-backup', level: 'error', msg: message })); }

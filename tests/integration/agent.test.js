@@ -748,13 +748,13 @@ test('existing volume API rejects quota over-allocation on creation and resize',
 
 test('volume backup and restore routes return a URL and forward source credentials', async t => {
  const { api, agent, base } = await setup(t);
- agent.volumeManager.backup = async () => ({ download_path: '/api/volumes/backups/backup-123/download' });
+ agent.volumeManager.backup = async () => ({ backup_id: 'backup-123', created_at: '2026-01-02T03:04:05.000Z', download_path: '/api/volumes/backups/backup-123/download' });
  let received;
  agent.volumeManager.restore = async (...args) => { received = args; return { name: args[0], restored: true }; };
  const response = await api('/api/engine/volumes/backup', 'POST', { data: { name: 'source-volume' } });
  assert.equal(response.status, 200);
  const data = await response.json();
- assert.deepEqual(data, { url: base + '/api/volumes/backups/backup-123/download' });
+ assert.deepEqual(data, { url: base + '/api/volumes/backups/backup-123/download', backup_id: 'backup-123', created_at: '2026-01-02T03:04:05.000Z' });
  const restore = await api('/api/engine/volumes/restore', 'POST', { data: { name: 'destination-volume', source_url: data.url, source_username: 'agent', source_password: 'secret' } });
  assert.equal(restore.status, 200);
  assert.deepEqual(received, ['destination-volume', data.url, 'agent', 'secret']);
