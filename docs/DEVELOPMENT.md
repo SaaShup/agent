@@ -94,3 +94,12 @@ are invalid in image tags are normalized by `docker/metadata-action`.
 See [architecture](ARCHITECTURE.md), [migration instructions](MIGRATION.md), [feature parity](FEATURE_PARITY.md), and [validation evidence](VALIDATION.md). The original source commit, route inventory and every flow-node identifier are retained as audit metadata in `docs/legacy-contract.json` and `docs/flow-inventory.csv`; no executable flows or flow-runtime dependencies remain.
 
 Return to the [quick start](../README.md).
+
+The opt-in Docker volume transfer test builds on a local agent image and creates temporary Docker volumes and helpers, which it removes after the test:
+
+```sh
+docker build -t paashup-volume-transfer-test:local .
+VOLUME_TRANSFER_DOCKER_TEST=1 VOLUME_TRANSFER_TEST_IMAGE=paashup-volume-transfer-test:local node --test tests/docker/volume-transfer.test.js
+```
+
+The Playwright volume backup and restore tests are in `tests/e2e/tests/16-volume-backup-restore.spec.ts`; they use mocked API responses and run with the existing browser suite.

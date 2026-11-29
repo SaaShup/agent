@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { once } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Docker from 'dockerode';
@@ -771,4 +771,47 @@ test('volume browser route requires authentication and forwards relative paths',
  assert.deepEqual(await response.json(), { type: 'directory', entries: [] });
  assert.deepEqual(args, ['data', 'folder/sub']);
  assert.equal((await api('/api/volumes/data/browse', 'POST')).status, 405);
+});
+
+test('backup downloads require Basic authentication and expire on access', async t => {
+ const { agent, base } = await setup(t);
+ const dir = await mkdtemp(path.join(tmpdir(), 'backup-http-'));
+ t.after(() => rm(dir, { recursive: true, force: true }));
+ agent.volumeManager.backupDirectory = () => dir;
+ const id = '12345678-1234-1234-1234-123456789abc';
+ const archive = path.join(dir, `${id}.tar.gz`), metadata = path.join(dir, `${id}.json`);
+ await writeFile(archive, 'archive');
+ await writeFile(metadata, JSON.stringify({ id, name: 'source-volume', size: 7, expires: new Date(Date.now() + 3600000).toISOString() }));
+ const url = `${base}/api/volumes/backups/${id}/download`;
+ assert.equal((await fetch(url)).status, 401);
+ assert.equal((await fetch(url, { headers: { authorization: 'Basic ' + Buffer.from('admin:wrong').toString('base64') } })).status, 401);
+ const download = await fetch(url, { headers: { authorization: auth } });
+ assert.equal(download.status, 200);
+ assert.equal(await download.text(), 'archive');
+ const stream = await agent.volumeManager.fetchArchive(url, 'admin', 'saashup');
+ const chunks = []; for await (const chunk of stream) chunks.push(chunk);
+ assert.equal(Buffer.concat(chunks).toString(), 'archive');
+ await assert.rejects(agent.volumeManager.fetchArchive(url, 'admin', 'wrong'), { statusCode: 401 });
+ await writeFile(metadata, JSON.stringify({ id, name: 'source-volume', expires: new Date(0).toISOString() }));
+ assert.equal((await fetch(url, { headers: { authorization: auth } })).status, 410);
+ await assert.rejects(readFile(archive), { code: 'ENOENT' });
+ assert.equal((await fetch(url, { headers: { authorization: auth } })).status, 404);
+});
+
+test('an interrupted source HTTP response fails restore and removes the helper', async t => {
+ const { agent } = await setup(t);
+ const source = http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'application/gzip', 'Content-Length': '1000' });
+  res.write(Buffer.from([0x1f, 0x8b, 0x08, 0x00]));
+  setTimeout(() => res.destroy(), 20);
+ });
+ source.listen(0, '127.0.0.1'); await once(source, 'listening');
+ t.after(() => { source.closeAllConnections(); source.close(); });
+ const manager = agent.volumeManager;
+ manager.docker = { listVolumes: async () => ({ Volumes: [{ Name: 'destination' }] }), listContainers: async () => [] };
+ let removed = false;
+ manager.helper = async () => ({ putArchive: (stream, options, callback) => { stream.resume(); stream.once('end', () => callback()); stream.once('error', callback); }, remove: async () => { removed = true; } });
+ manager.helperExec = async () => Buffer.from('EMPTY');
+ await assert.rejects(manager.restore('destination', `http://127.0.0.1:${source.address().port}/archive`));
+ assert.equal(removed, true);
 });

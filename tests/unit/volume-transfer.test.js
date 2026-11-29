@@ -53,3 +53,30 @@ test('transfer helpers mask the image data volume and clean up if startup fails'
     else process.env.HOSTNAME = previousHostname;
   }
 });
+
+test('restore creates an absent destination and cleans its helper after download and archive failures', async () => {
+  const created = [], removed = [];
+  const manager = new Volumes({ listVolumes: async () => ({ Volumes: [] }), createVolume: async input => created.push(input) }, {});
+  manager.helper = async () => ({ remove: async options => removed.push(options), putArchive: (stream, options, callback) => { stream.resume(); stream.once('end', () => callback()); stream.once('error', callback); } });
+  manager.helperExec = async () => Buffer.from('EMPTY');
+  manager.fetchArchive = async () => Readable.from([gzipSync('valid tar bytes')]);
+  assert.deepEqual(await manager.restore('new-volume', 'http://source.test'), { name: 'new-volume', restored: true });
+  assert.deepEqual(created[0], { Name: 'new-volume', Driver: 'local' });
+  manager.fetchArchive = async () => { throw Error('download interrupted'); };
+  await assert.rejects(manager.restore('new-volume', 'http://source.test'), /download interrupted/);
+  manager.fetchArchive = async () => Readable.from(['not a gzip archive']);
+  await assert.rejects(manager.restore('new-volume', 'http://source.test'));
+  assert.deepEqual(removed, Array(3).fill({ force: true, v: true }));
+});
+
+test('failed backup removes its partial archive and helper', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'failed-backup-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const manager = new Volumes({ listVolumes: async () => ({ Volumes: [{ Name: 'source' }] }) }, {});
+  manager.backupDirectory = () => directory;
+  let removed = false;
+  manager.helper = async () => ({ getArchive: async () => Readable.from((async function* () { yield 'partial'; throw Error('archive interrupted'); })()), remove: async () => { removed = true; } });
+  await assert.rejects(manager.backup('source'), /archive interrupted/);
+  assert.equal(removed, true);
+  assert.deepEqual(await (await import('node:fs/promises')).readdir(directory), []);
+});
