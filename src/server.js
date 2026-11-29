@@ -2,6 +2,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { randomBytes, X509Certificate } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
 import { authenticated, sameOrigin } from './auth.js';
 import { collect } from './docker.js';
 import { networkSubnet, resourceLimits } from './mapping.js';
@@ -149,6 +150,41 @@ export function createServer(agent, tlsOptions) {
             try { await agent.sync(resource); } catch (error) { agent.log(error); }
           }
         }); return;
+      }
+      const volumeBrowse = route.match(/^\/api\/volumes\/([^/]+)\/browse$/);
+      if (volumeBrowse) {
+        if (req.method !== 'GET') { res.setHeader('Allow', 'GET'); return send(res, 405, { message: 'Volume browsing requires GET' }); }
+        return send(res, 200, await agent.volumeBrowse(decodeURIComponent(volumeBrowse[1]), url.searchParams.get('path') || ''));
+      }
+      const backupDownload = route.match(/^\/api\/volumes\/backups\/([^/]+)\/download$/);
+      if (backupDownload) {
+        if (req.method !== 'GET') { res.setHeader('Allow', 'GET'); return send(res, 405, { message: 'Backup download requires GET' }); }
+        const metadata = await agent.volumeBackupMetadata(decodeURIComponent(backupDownload[1]));
+        res.writeHead(200, { 'Content-Type': 'application/gzip', 'Content-Length': metadata.size, 'Content-Disposition': `attachment; filename="${metadata.name}-${metadata.id}.tar.gz"`, 'Cache-Control': 'no-store' });
+        await new Promise((resolve, reject) => { const stream = createReadStream(metadata.filename); stream.on('error', reject); stream.on('end', resolve); stream.pipe(res); });
+        return;
+      }
+      if (route === '/api/engine/volumes/backup') {
+        if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return send(res, 405, { message: 'Volume backup requires POST' }); }
+        const input = await body(req);
+        if (!input.data || typeof input.data.name !== 'string') return send(res, 400, { message: 'data.name is required' });
+        const result = await agent.volumeBackup(input.data.name);
+        const forwarded = req.headers['x-forwarded-proto'];
+        const forwardedProtocol = typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : '';
+        const protocol = ['http', 'https'].includes(forwardedProtocol) ? forwardedProtocol : tlsOptions ? 'https' : 'http';
+        const host = req.headers.host || `localhost:${req.socket.localPort || 1880}`;
+        const url = new URL(result.download_path, `${protocol}://${host}`).toString();
+        return send(res, 200, { url });
+      }
+      if (route === '/api/engine/volumes/restore') {
+        if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return send(res, 405, { message: 'Volume restore requires POST' }); }
+        const input = await body(req);
+        if (!input.data || typeof input.data.name !== 'string' || typeof input.data.source_url !== 'string') return send(res, 400, { message: 'data.name and data.source_url are required' });
+        let sourceUrl;
+        try { sourceUrl = new URL(input.data.source_url, `http://${req.headers.host || 'localhost'}`).toString(); }
+        catch { return send(res, 400, { message: 'source_url must be a valid HTTP or HTTPS URL' }); }
+        const result = await agent.volumeRestore(input.data.name, sourceUrl, input.data.source_username, input.data.source_password);
+        return send(res, 200, result);
       }
       return send(res, 404, { message: 'Not found' });
     } catch (error) { const status = error.statusCode || 502; send(res, status >= 400 && status < 600 ? status : 500, { message: error.message }); }

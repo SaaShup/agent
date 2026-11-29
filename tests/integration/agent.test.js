@@ -745,3 +745,30 @@ test('existing volume API rejects quota over-allocation on creation and resize',
  assert.ok(!calls.some(c=>c.path==='/volumes/create'));
  assert.equal(store.volumeQuotas.next_project,1000001);
 });
+
+test('volume backup and restore routes return a URL and forward source credentials', async t => {
+ const { api, agent, base } = await setup(t);
+ agent.volumeManager.backup = async () => ({ download_path: '/api/volumes/backups/backup-123/download' });
+ let received;
+ agent.volumeManager.restore = async (...args) => { received = args; return { name: args[0], restored: true }; };
+ const response = await api('/api/engine/volumes/backup', 'POST', { data: { name: 'source-volume' } });
+ assert.equal(response.status, 200);
+ const data = await response.json();
+ assert.deepEqual(data, { url: base + '/api/volumes/backups/backup-123/download' });
+ const restore = await api('/api/engine/volumes/restore', 'POST', { data: { name: 'destination-volume', source_url: data.url, source_username: 'agent', source_password: 'secret' } });
+ assert.equal(restore.status, 200);
+ assert.deepEqual(received, ['destination-volume', data.url, 'agent', 'secret']);
+ assert.equal((await fetch(data.url)).status, 401);
+});
+
+test('volume browser route requires authentication and forwards relative paths', async t => {
+ const { api, agent, base } = await setup(t);
+ let args;
+ agent.volumeManager.browse = async (...input) => { args = input; return { type: 'directory', entries: [] }; };
+ assert.equal((await fetch(base + '/api/volumes/data/browse')).status, 401);
+ const response = await api('/api/volumes/data/browse?path=folder%2Fsub');
+ assert.equal(response.status, 200);
+ assert.deepEqual(await response.json(), { type: 'directory', entries: [] });
+ assert.deepEqual(args, ['data', 'folder/sub']);
+ assert.equal((await api('/api/volumes/data/browse', 'POST')).status, 405);
+});

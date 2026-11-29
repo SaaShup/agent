@@ -35,6 +35,50 @@ Settings saves (`operation: none`) still apply the restart policy and optional r
 
 The terminal keeps the existing `/ws/engine/containers/:id/exec` route and byte-code protocol. Request its path with `POST /api/engine/containers/:id/ws` first. The synchronous HTTP exec route retains its historical `text/plain` JSON envelope. With `DISABLE_EXEC` set it returns a 200 exec-options echo without executing; disabled WebSocket setup returns 403. Both setup and upgrade require API credentials, and browser upgrades must be same-origin. The dashboard supports shell selection, keyboard input, paste, terminal resize, output and session closure. External clients can use `src/exec-client.js` or the existing protocol with authenticated upgrades.
 
+## Volume backup and restore
+
+PaasHup can create a one-hour Docker volume archive and have another agent fetch and restore it.
+
+### Create a backup
+
+```http
+POST /api/engine/volumes/backup
+Authorization: Basic ...
+Content-Type: application/json
+
+{"data":{"name":"source-volume"}}
+```
+
+The response contains an absolute `url` to the archive, which expires one hour after creation. Attached containers remain running. Files modified during backup may produce an inconsistent archive; stop or quiesce the application first if it needs a consistent backup.
+
+### Download a backup
+
+```http
+GET /api/volumes/backups/{backup_id}/download
+Authorization: Basic ...
+```
+
+The response is `application/gzip` containing a tar archive. It fails with HTTP 410 after one hour.
+
+### Restore a backup
+
+```http
+POST /api/engine/volumes/restore
+Authorization: Basic ...
+Content-Type: application/json
+
+{
+  "data": {
+    "name": "destination-volume",
+    "source_url": "https://source-agent.example:1880/api/volumes/backups/uuid/download",
+    "source_username": "agent",
+    "source_password": "secret"
+  }
+}
+```
+
+The destination agent fetches the archive and restores it. The destination volume must be absent or empty, and no attached container may be running. Source credentials are sent as HTTP Basic authentication and are not stored.
+
 ## Dashboard
 
 The Overview shows resource totals, host details, and disk allocation. The agent cannot recreate its own container: the API rejects this operation with HTTP 403, and its container card has no Recreate or Edit configuration control. Other containers can still be recreated.
@@ -42,3 +86,11 @@ The Overview shows resource totals, host details, and disk allocation. The agent
 At `/doc`,Swagger UI provides **Try it out** and **Execute** for sending requests to the agent, editing parameters/JSON bodies, and inspecting response status, headers and body. It uses the current dashboard authentication; **Authorize** can supply API credentials for all endpoints, including `/admin/config`. Authorizations are not persisted. The OpenAPI definition and UI assets are served locally, with external validation disabled.
 
 See [pruning](PRUNING.md), [monitoring](MONITORING.md), and [configuration](CONFIGURATION.md) for detailed guides. Return to the [quick start](../README.md).
+
+In the agent UI, select **Backup** on the source volume, then **Restore** on an empty destination volume. The most recent backup URL is prefilled. Enter the source agent Basic credentials for the download, including when both volumes are on the same agent. The destination agent must be able to reach that URL.
+
+### Browse volume files
+
+Select **Browse files** on a volume to navigate folders and preview text files up to 1 MiB. The browser mounts the volume read-only and does not follow symbolic links. The authenticated API is `GET /api/volumes/{name}/browse?path=relative/path`; an empty path lists the volume root. Directories display up to 1,000 entries.
+
+The container terminal has a **Fullscreen** control; use **Exit fullscreen** or Escape to return.

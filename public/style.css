@@ -214,3 +214,11 @@ main.documentation { margin-left: 0; }
 
 .volume-storage { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; padding-top: 16px; margin: 16px 0; border-top: 1px solid var(--line); }
 .volume-storage dt, .volume-storage dd { margin: 0; }
+
+.terminal-view:fullscreen { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: #142b38; }
+.terminal-view:fullscreen .terminal-screen { flex: 1; min-height: 0; width: 100%; }
+.terminal-view:fullscreen > button { align-self: flex-end; }
+#volume-browser-dialog { max-height: 90vh; overflow: auto; }
+.volume-browser-path { overflow-wrap: anywhere; font-family: monospace; }
+.volume-browser-entry { display: block; width: 100%; text-align: left; margin: 5px 0; overflow-wrap: anywhere; }
+.volume-browser-error { color: #a32d3c; }

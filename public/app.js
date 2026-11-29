@@ -18,6 +18,7 @@ async function api(path, method = 'GET', data) {
   const text = await res.text(); try { return JSON.parse(text); } catch { return text; }
 }
 function error(e) { $('#error').textContent = e.message; $('#error').hidden = false; }
+let latestVolumeBackup = '';
 function notify(title, text = 'Operation ongoing. Waiting for the agent…') { clearTimeout(noticeTimer); $('#modalNotificationTitle').textContent = title; $('#modalNotificationContent').textContent = text; $('#modalNotification').hidden = false; }
 function hideNotification() { clearTimeout(noticeTimer); $('#modalNotification').hidden = true; }
 function dismiss(delay = 1200) { clearTimeout(noticeTimer); noticeTimer = setTimeout(hideNotification, delay); }
@@ -53,6 +54,8 @@ const buttonStyles = {
   run: ['M8 5l11 7-11 7z', 'positive'], open: ['M4 6l6 6-6 6M13 18h7', 'accent'],
   close: ['M6 6l12 12M18 6L6 18', 'neutral'],
   prune: ['M4 7h16M8 7V4h8v3M6 7l1 14h10l1-14M10 11v6M14 11v6', 'danger'],
+  backup: ['M5 3h14v18H5zM8 7h8M8 11h8M8 15h5', 'accent'],
+  restore: ['M20 7v5h-5M20 12a8 8 0 1 0-2 6', 'positive'],
 };
 function decorateButton(e, text) {
   const key = text === 'Edit configuration' ? 'configuration' : text.toLowerCase().split(' ')[0];
@@ -135,6 +138,9 @@ function containerCard(c) {
   const termBtn = tab('Terminal', () => {
     const select = node('select'); select.setAttribute('aria-label', 'Shell'); for (const shell of ['/bin/sh','/bin/bash']) { const option = node('option', shell); option.value = shell; select.append(option); }
     const screen = node('div', '', 'terminal-screen'); screen.tabIndex = 0; screen.setAttribute('aria-label', 'Interactive terminal');
+    const terminalView = node('div', undefined, 'terminal-view');
+    const fullscreen = button('Fullscreen', async () => { if (document.fullscreenElement === terminalView) await document.exitFullscreen(); else await terminalView.requestFullscreen(); });
+    terminalView.addEventListener('fullscreenchange', () => { fullscreen.textContent = document.fullscreenElement === terminalView ? 'Exit fullscreen' : 'Fullscreen'; });
     const open = button('Open terminal', async () => {
       const data = await api(`/api/engine/containers/${c.Id}/ws`, 'POST');
       const url = new URL(data.path, location.href); url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; url.searchParams.set('tty', 'true'); url.searchParams.append('command', select.value);
@@ -143,14 +149,15 @@ function containerCard(c) {
       const term = new Terminal({ cursorBlink: true, screenReaderMode: true, documentOverride: document, rows: 24, cols: 80, fontSize: 13, theme: { background: '#142b38', foreground: '#d5f1e8' } });
       term.open(screen); screen.onclick = () => term.focus();
       const send = (code, data = new Uint8Array()) => { if (ws.readyState === 1) ws.send(new Uint8Array([code, ...data])); };
-      const resize = () => { const cols = Math.max(20, Math.floor(screen.clientWidth / 8)); term.resize(cols, 24); const size = new Uint8Array(4); const view = new DataView(size.buffer); view.setUint16(0, 24, true); view.setUint16(2, cols, true); send(50, size); };
+      const resize = () => { const cols = Math.max(20, Math.floor((screen.clientWidth - 24) / 8)); const rows = document.fullscreenElement === terminalView ? Math.max(5, Math.floor((screen.clientHeight - 24) / 16)) : 24; term.resize(cols, rows); const size = new Uint8Array(4); const view = new DataView(size.buffer); view.setUint16(0, rows, true); view.setUint16(2, cols, true); send(50, size); };
       const observer = new ResizeObserver(resize); observer.observe(screen);
       term.onData(data => send(0, new TextEncoder().encode(data)));
       ws.onmessage = e => { const data = new Uint8Array(e.data); if ([1,2,202].includes(data[0])) term.write(data.slice(1)); if (data[0] === 100) { resize(); term.focus(); } };
       ws.onerror = () => error(Error('Terminal connection failed')); ws.onclose = () => { observer.disconnect(); sockets.delete(ws); open.disabled = false; term.writeln('\r\n[Session closed]'); };
 
     });
-    show(select, open, screen, button('Close terminal', () => { for (const ws of sockets) ws.close(); }));
+    terminalView.append(fullscreen, screen);
+    show(select, open, terminalView, button('Close terminal', () => { for (const ws of sockets) ws.close(); }));
   }); termBtn.dataset.tab = 'terminal'; tabs.append(execBtn, termBtn); card.append(tabs, pane); return card;
 }
 function pluginData(c) { return { ContainerID: c.Id, name: c.Name.replace(/^\//, ''), image: { ImageID: c.Image }, hostname: c.Config.Hostname, env: (c.Config.Env || []).map(x => ({ var_name: x.split('=')[0], value: x.slice(x.indexOf('=') + 1) })), labels: Object.entries(c.Config.Labels || {}).map(([key,value]) => ({key,value})), cmd: c.Config.Cmd, cap_add: c.HostConfig.CapAdd, cap_drop: c.HostConfig.CapDrop, restart_policy: c.HostConfig.RestartPolicy?.Name || 'no', memory_limit: c.HostConfig.Memory || 0, cpu_limit: (c.HostConfig.NanoCpus || 0) / 1e9, network_settings: Object.entries(c.NetworkSettings.Networks || {}).map(([name,n]) => ({network:{name,NetworkID:n.NetworkID}})), mounts: (c.Mounts || []).filter(x=>x.Type==='volume').map(x=>({source:x.Destination,volume:{name:x.Name},read_only:!x.RW})), binds: (c.Mounts || []).filter(x=>x.Type==='bind').map(x=>({host_path:x.Source,container_path:x.Destination,read_only:!x.RW})), ports: Object.entries(c.HostConfig.PortBindings || {}).map(([k,v])=>({private_port:k.split('/')[0],type:k.split('/')[1],public_port:Number(v?.[0]?.HostPort||0)})), log_driver:c.HostConfig.LogConfig?.Type, log_driver_options:Object.entries(c.HostConfig.LogConfig?.Config||{}).map(([option_name,value])=>({option_name,value})), sysctls:Object.entries(c.HostConfig.Sysctls||{}).map(([key,value])=>({key,value})), pid_mode:c.HostConfig.PidMode, secOpt:c.HostConfig.SecurityOpt, extra_hosts:c.HostConfig.ExtraHosts, devices:(c.HostConfig.Devices||[]).map(x=>({host_path:x.PathOnHost,container_path:x.PathInContainer})) }; }
@@ -215,6 +222,16 @@ function resourceCard(type, r) {
       card.append(bar, node('p', `${(used / capacity * 100).toFixed(1)}% used`, 'meta'));
     }
     if (r.project_id && state.volumeQuotasAvailable) actions.append(button('Change limit', () => edit('volumes', 'PUT', { name: r.Name, driver: 'local', max_size: r.max_size })));
+    actions.append(button('Browse files', () => openVolumeBrowser(r.Name)));
+    actions.append(button('Backup', async () => {
+      if (!confirm(`Create a one-hour backup of volume ${r.Name}? Running containers remain active; files changing during backup may produce an inconsistent archive.`)) return;
+      notify('Creating volume backup');
+      const result = await api('/api/engine/volumes/backup', 'POST', { data: { name: r.Name } });
+      latestVolumeBackup = result.url;
+      window.prompt('Backup ready for one hour. Copy the URL, or choose Restore on a destination volume.', result.url);
+      dismiss();
+    }));
+    actions.append(button('Restore', () => openVolumeRestore(r.Name)));
   }
   if (type === 'images') actions.append(button('Pull', async () => { const index = name.lastIndexOf(':'); notify('Pulling image'); await api('/api/engine/images','POST',{data:{name:name.slice(0,index),version:name.slice(index+1),force:true}}); dismiss(); }));
   if (type !== 'registries') actions.append(button('Remove', async () => { if (!confirm(`Remove ${name}?`)) return; notify(type === 'images' ? 'Delete image' : `Delete ${type}`); await api(`/api/engine/${type}`, 'DELETE', { data: { name, ImageID: r.Id } }); await waitFor(async () => { const list = await api(`/api/${type}`); return !(list.Volumes || list).some(x => type === 'images' ? x.Id === r.Id : x.Name === name); }); await refresh(); dismiss(); }, 'danger'));
@@ -382,3 +399,57 @@ $('#ssh-reload').onclick = () => sshWork(loadSsh);
 $('#container-search').oninput = renderContainers;
 for (const b of document.querySelectorAll('button')) decorateButton(b, b.textContent.trim());
 window.addEventListener('hashchange',navigate); window.addEventListener('beforeunload',()=>{ for(const ws of sockets) ws.close(); }); navigate(); await refresh();
+let browsingVolume = '', browseSequence = 0;
+function openVolumeBrowser(name) {
+  browsingVolume = name;
+  $('#volume-browser-title').textContent = `Files in ${name}`;
+  $('#volume-browser-dialog').showModal();
+  return browseVolume('');
+}
+async function browseVolume(path) {
+  const sequence = ++browseSequence, list = $('#volume-browser-list'), content = $('#volume-browser-content');
+  $('#volume-browser-path').textContent = '/' + path;
+  list.replaceChildren(node('p', 'Loading…')); content.hidden = true;
+  try {
+    const data = await api(`/api/volumes/${encodeURIComponent(browsingVolume)}/browse?path=${encodeURIComponent(path)}`);
+    if (sequence !== browseSequence) return;
+    list.replaceChildren();
+    if (path) list.append(button('← Parent folder', () => browseVolume(path.split('/').slice(0, -1).join('/'))));
+    if (data.type === 'file') { content.textContent = data.content; content.hidden = false; return; }
+    if (!data.entries.length) list.append(node('p', 'This folder is empty.'));
+    for (const entry of data.entries) {
+      const child = path ? `${path}/${entry.name}` : entry.name;
+      if (entry.type === 'directory' || entry.type === 'file') list.append(button(`${entry.type === 'directory' ? '📁' : '📄'} ${entry.name}`, () => browseVolume(child), 'volume-browser-entry'));
+      else list.append(node('p', `${entry.name} (${entry.type}; cannot be opened)`, 'meta'));
+    }
+    if (data.truncated) list.append(node('p', 'Showing the first 1,000 entries.', 'meta'));
+  } catch (e) { if (sequence === browseSequence) list.replaceChildren(node('p', e.message, 'volume-browser-error')); }
+}
+$('#close-volume-browser').onclick = () => { browseSequence++; $('#volume-browser-dialog').close(); };
+function openVolumeRestore(name) {
+  $('#volume-restore-name').value = name;
+  $('#volume-restore-url').value = latestVolumeBackup;
+  $('#volume-restore-username').value = '';
+  $('#volume-restore-password').value = '';
+  $('#volume-restore-error').hidden = true;
+  $('#volume-restore-dialog').showModal();
+}
+$('#cancel-volume-restore').onclick = () => $('#volume-restore-dialog').close();
+$('#volume-restore-form').onsubmit = async e => {
+  e.preventDefault(); $('#volume-restore-error').hidden = true;
+  try {
+    const data = {
+      name: $('#volume-restore-name').value,
+      source_url: $('#volume-restore-url').value,
+      ...(($('#volume-restore-username').value || $('#volume-restore-password').value) ? {
+        source_username: $('#volume-restore-username').value,
+        source_password: $('#volume-restore-password').value,
+      } : {}),
+    };
+    notify('Restoring volume');
+    await api('/api/engine/volumes/restore', 'POST', { data });
+    $('#volume-restore-dialog').close();
+    await refresh();
+    notify('Volume restored'); dismiss();
+  } catch (e) { $('#volume-restore-error').textContent = e.message; $('#volume-restore-error').hidden = false; }
+};

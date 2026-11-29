@@ -1,0 +1,32 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, symlink, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { browseFiles } from '../../src/volume-browser.js';
+import { Volumes } from '../../src/volumes.js';
+
+test('volume browser lists folders and previews text, refusing traversal and symlinks', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'volume-browser-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, 'folder'));
+  await writeFile(path.join(root, 'folder', 'hello.txt'), 'Hello volume');
+  await writeFile(path.join(root, 'binary'), Buffer.from([0, 1]));
+  await symlink('/etc', path.join(root, 'link'));
+  const listing = await browseFiles(root);
+  assert.deepEqual(listing.entries.map(entry => [entry.name, entry.type]), [['binary', 'file'], ['folder', 'directory'], ['link', 'symlink']]);
+  assert.deepEqual(await browseFiles(root, 'folder/hello.txt'), { type: 'file', content: 'Hello volume' });
+  await assert.rejects(browseFiles(root, '../etc/passwd'), /Invalid path/);
+  await assert.rejects(browseFiles(root, 'link/passwd'), /Symbolic links/);
+  await assert.rejects(browseFiles(root, 'binary'), /Binary files/);
+});
+
+test('volume browser validates path and mounts the helper read-only', async () => {
+  const manager = new Volumes({ listVolumes: async () => ({ Volumes: [{ Name: 'data' }] }) }, {});
+  let args, removed = false;
+  manager.helper = async (...input) => { args = input; return { exec: async () => ({ start: async () => { const text = Buffer.from(JSON.stringify({ type: 'directory', entries: [] })); const frame = Buffer.alloc(8); frame[0] = 1; frame.writeUInt32BE(text.length, 4); return (await import('node:stream')).Readable.from([Buffer.concat([frame, text])]); }, inspect: async () => ({ ExitCode: 0 }) }), remove: async () => { removed = true; } }; };
+  assert.deepEqual(await manager.browse('data', ''), { type: 'directory', entries: [] });
+  assert.deepEqual(args, ['data', '/source', true]);
+  assert.equal(removed, true);
+  await assert.rejects(manager.browse('data', '../secret'), { statusCode: 400 });
+});
