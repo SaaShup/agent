@@ -15,6 +15,12 @@ test('browser command-line entry reports an error as JSON', () => {
   assert.ok(JSON.parse(result.stdout).error);
 });
 
+test('browser rejects files that escape or grow during inspection', () => {
+  const fixture = fileURLToPath(new URL('../fixtures/volume-browser-races.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, ['--experimental-test-module-mocks', '--no-warnings', fixture], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test('browser command reports listings and errors as JSON', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'volume-browser-cli-'));
   t.after(() => rm(root, { recursive: true, force: true }));

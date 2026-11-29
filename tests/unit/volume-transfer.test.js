@@ -6,6 +6,14 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { Volumes } from '../../src/volumes.js';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+test('transfer cleanup tolerates filesystem and helper removal failures', () => {
+  const fixture = fileURLToPath(new URL('../fixtures/volume-transfer-errors.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, ['--experimental-test-module-mocks', '--no-warnings', fixture], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+});
 
 test('volume transfer leaves the source running, transfers archive and rejects unsafe destinations', async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'agent-transfer-'));
@@ -140,6 +148,14 @@ test('backup cleanup handles invalid metadata and missing backup directories', a
   await writeFile(path.join(directory, '00000000-0000-0000-0000-000000000000.json'), 'invalid');
   await manager.cleanupBackups();
   assert.equal(errors.length, 1);
+  await writeFile(path.join(directory, '00000000-0000-0000-0000-000000000000.json'), JSON.stringify({ expires: '2999-01-01' }));
+  await manager.cleanupBackups();
+  manager.backupMetadata = async () => { throw Object.assign(Error('gone'), { statusCode: 404 }); };
+  await manager.cleanupBackups();
+  assert.equal(errors.length, 1);
+  manager.backupMetadata = async () => { throw Object.assign(Error('expired'), { statusCode: 410 }); };
+  await manager.cleanupBackups();
+  assert.equal(errors.length, 1);
   manager.backupDirectory = () => path.join(directory, 'missing');
   await manager.cleanupBackups();
   manager.backupDirectory = () => path.join(directory, '00000000-0000-0000-0000-000000000000.json');
@@ -155,6 +171,80 @@ test('archive downloads validate inputs and report HTTP and connection errors', 
   const manager = new Volumes({}, {});
   await assert.rejects(manager.fetchArchive('file:///tmp/file'), { statusCode: 400 });
   await assert.rejects(manager.fetchArchive(url, 'user'), { statusCode: 400 });
+  await assert.rejects(manager.fetchArchive('https://example.test/', 'user'), { statusCode: 400 });
   for (const status of [401, 403, 500]) await assert.rejects(manager.fetchArchive(`${url}/${status}`), { statusCode: status === 500 ? 502 : status });
   await assert.rejects(manager.fetchArchive('http://127.0.0.1:1/'));
+});
+
+test('helper failure cases and empty Docker responses are handled', async () => {
+  const hostname = process.env.HOSTNAME;
+  const manager = new Volumes({ listVolumes: async () => ({}), listContainers: async () => [{ Id: 'one' }], getContainer: () => ({ inspect: async () => ({}) }) }, {});
+  try {
+    process.env.HOSTNAME = 'test-host';
+    await assert.rejects(manager.helper('data'), { statusCode: 503 });
+    manager.docker.getContainer = () => ({ inspect: async () => { throw Error('inspect failed'); } });
+    await assert.rejects(manager.helper('data'), { statusCode: 503 });
+    manager.docker.getContainer = () => ({ inspect: async () => ({}) });
+    await assert.rejects(manager.browse('data'), { statusCode: 404 });
+    await assert.rejects(manager.backup('data'), { statusCode: 404 });
+    assert.deepEqual(await manager.volumeAttachedContainers('data'), []);
+    manager.docker.createContainer = async () => ({ start: async () => { throw Error('start'); }, remove: async () => { throw Error('remove'); } });
+    manager.docker.getContainer = () => ({ inspect: async () => ({ Config: { Image: 'image' } }) });
+    await assert.rejects(manager.helper('data'), /start/);
+    const fake = { exec: async () => ({ start: async () => (async function* () { yield 'plain text'; })(), inspect: async () => ({ ExitCode: 0 }) }) };
+    assert.equal((await manager.helperExec(fake, 'check')).toString(), 'plain text');
+  } finally {
+    if (hostname === undefined) delete process.env.HOSTNAME; else process.env.HOSTNAME = hostname;
+  }
+});
+
+test('backup metadata validation and cleanup tolerate expired or missing archives', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'metadata-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const manager = new Volumes({}, {});
+  manager.backupDirectory = () => directory;
+  await assert.rejects(manager.backupMetadata('../invalid'), { statusCode: 400 });
+  await assert.rejects(manager.backupMetadata('missing'), { statusCode: 404 });
+  const id = '00000000-0000-0000-0000-000000000001';
+  await writeFile(path.join(directory, `${id}.json`), JSON.stringify({ expires: '2000-01-01' }));
+  await assert.rejects(manager.backupMetadata(id), { statusCode: 410 });
+  await writeFile(path.join(directory, `${id}.json`), JSON.stringify({ expires: '2000-01-01' }));
+  await manager.cleanupBackups();
+});
+
+test('scheduled and startup backup cleanup errors are reported', async () => {
+  const originalInterval = globalThis.setInterval;
+  const originalCleanup = Volumes.prototype.cleanupBackups;
+  const originalError = console.error;
+  const messages = [];
+  let tick;
+  globalThis.setInterval = callback => { tick = callback; return { unref() {} }; };
+  Volumes.prototype.cleanupBackups = async () => { throw Error('cleanup failed'); };
+  console.error = message => messages.push(JSON.parse(message));
+  try {
+    new Volumes({}, {});
+    tick();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(messages.length, 2);
+    assert.ok(messages.every(message => message.msg === 'cleanup failed'));
+  } finally {
+    globalThis.setInterval = originalInterval;
+    Volumes.prototype.cleanupBackups = originalCleanup;
+    console.error = originalError;
+  }
+});
+
+test('archive request timeout destroys the request', async () => {
+  const http = (await import('node:http')).default;
+  const original = http.request;
+  let timeout, onError;
+  http.request = () => ({
+    setTimeout: (delay, callback) => { assert.equal(delay, 30000); timeout = callback; },
+    on: (event, callback) => { if (event === 'error') onError = callback; },
+    end: () => timeout(),
+    destroy: error => onError(error),
+  });
+  try {
+    await assert.rejects(new Volumes({}, {}).fetchArchive('http://example.test/'), /timed out/);
+  } finally { http.request = original; }
 });
