@@ -109,3 +109,52 @@ test('failed backup removes its partial archive and helper', async t => {
   assert.equal(removed, true);
   assert.deepEqual(await (await import('node:fs/promises')).readdir(directory), []);
 });
+
+test('helper and browser reject failures and always clean up', async () => {
+  const manager = new Volumes({ listVolumes: async () => ({ Volumes: [{ Name: 'data' }] }), getContainer: () => ({ inspect: async () => { throw Error('unavailable'); } }) }, {});
+  await assert.rejects(manager.helper('data'), { statusCode: 503 });
+  await assert.rejects(manager.backup('missing'), { statusCode: 404 });
+  await assert.rejects(manager.browse('missing'), { statusCode: 404 });
+  let output = 'bad json', exitCode = 0, removed = 0;
+  manager.helper = async () => ({
+    exec: async () => ({ start: async () => Readable.from([Buffer.from(output)]), inspect: async () => ({ ExitCode: exitCode }) }),
+    remove: async () => { removed++; throw Error('cleanup failed'); },
+  });
+  await assert.rejects(manager.browse('data'), { statusCode: 502 });
+  output = JSON.stringify({ error: 'denied' });
+  await assert.rejects(manager.browse('data'), /denied/);
+  output = '{}'; exitCode = 1;
+  await assert.rejects(manager.browse('data'), /Unable to read/);
+  output = 'x'.repeat(3 * 1024 * 1024 + 1);
+  await assert.rejects(manager.browse('data'), { statusCode: 413 });
+  assert.equal(removed, 4);
+});
+
+test('backup cleanup handles invalid metadata and missing backup directories', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'backup-cleanup-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const manager = new Volumes({}, {});
+  manager.backupDirectory = () => directory;
+  const errors = [];
+  manager.writeError = message => errors.push(message);
+  await writeFile(path.join(directory, '00000000-0000-0000-0000-000000000000.json'), 'invalid');
+  await manager.cleanupBackups();
+  assert.equal(errors.length, 1);
+  manager.backupDirectory = () => path.join(directory, 'missing');
+  await manager.cleanupBackups();
+  manager.backupDirectory = () => path.join(directory, '00000000-0000-0000-0000-000000000000.json');
+  await assert.rejects(manager.cleanupBackups(), { code: 'ENOTDIR' });
+});
+
+test('archive downloads validate inputs and report HTTP and connection errors', async t => {
+  const http = await import('node:http');
+  const server = http.createServer((request, response) => { response.writeHead(Number(request.url.slice(1))); response.end(); });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const manager = new Volumes({}, {});
+  await assert.rejects(manager.fetchArchive('file:///tmp/file'), { statusCode: 400 });
+  await assert.rejects(manager.fetchArchive(url, 'user'), { statusCode: 400 });
+  for (const status of [401, 403, 500]) await assert.rejects(manager.fetchArchive(`${url}/${status}`), { statusCode: status === 500 ? 502 : status });
+  await assert.rejects(manager.fetchArchive('http://127.0.0.1:1/'));
+});

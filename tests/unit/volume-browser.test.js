@@ -52,6 +52,18 @@ test('volume browser lists folders and previews text, refusing traversal and sym
   await assert.rejects(browseFiles(root, 'binary'), /Binary files/);
 });
 
+test('volume browser rejects oversized files and special files', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'volume-browser-special-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(path.join(root, 'large'), Buffer.alloc(1024 * 1024 + 1, 65));
+  const fifo = path.join(root, 'pipe');
+  const result = spawnSync('mkfifo', [fifo]);
+  assert.equal(result.status, 0);
+  assert.deepEqual((await browseFiles(root)).entries.map(entry => [entry.name, entry.type]), [['large', 'file'], ['pipe', 'other']]);
+  await assert.rejects(browseFiles(root, 'large'), /preview limit/);
+  await assert.rejects(browseFiles(root, 'pipe'), /Only regular files/);
+});
+
 test('volume browser validates path and mounts the helper read-only', async () => {
   const manager = new Volumes({ listVolumes: async () => ({ Volumes: [{ Name: 'data' }] }) }, {});
   let args, removed = false;
