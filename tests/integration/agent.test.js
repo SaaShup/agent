@@ -274,6 +274,30 @@ test('Docker progress error frames fail image pulls and create danger journals',
 test('terminal styles use unique per-page CSP nonces without inline script permissions',async t=>{const {api}=await setup(t);const first=await api('/'),second=await api('/');const csp=first.headers.get('content-security-policy');const html=await first.text();assert.ok(!csp.includes('unsafe-inline'));assert.match(csp,/script-src 'self';/);const nonce=html.match(/name="style-nonce" content="([^"]+)"/)[1];assert.ok(csp.includes(`'nonce-${nonce}'`));assert.notEqual(csp,second.headers.get('content-security-policy'));});
 test('volume limits require host quota access and registry discovery creates remote associations',async t=>{const {agent,docker,calls,netbox}=await setup(t);docker.info=async()=>({Driver:'btrfs'});await assert.rejects(agent.write('POST','volumes',{name:'bounded',driver:'local',max_size:128}), {statusCode:503});assert.ok(!calls.some(x=>x.path==='/volumes/create'));docker.listImages=async()=>[{Id:'sha256:registry',RepoTags:['private.example:5000/ns/app:v1'],Size:1}];const original=netbox.resource.bind(netbox);netbox.resource=async(method,type,data,suffix)=>type==='registries'?(method==='GET'?{results:[]}:[{id:42,name:'private.example:5000'}]):original(method,type,data,suffix);const registries=await agent.registries();assert.equal(registries[0].name,'private.example:5000');assert.equal(registries[0].id,42);assert.deepEqual(registries[0].images,['private.example:5000/ns/app:v1']);});
 test('lifecycle events are gated during operations while pause/unpause continue to synchronize',async t=>{const {agent,docker,callbacks}=await setup(t);let release,started;const entered=new Promise(resolve=>{started=resolve});const blocked=new Promise(resolve=>{release=resolve});const get=docker.getContainer.bind(docker);docker.getContainer=id=>{const container=get(id);container.start=async()=>{started();await blocked;};return container;};const operation=agent.write('PUT','containers',{id:7,ContainerID:'abc',operation:'start'});await entered;assert.equal(agent.activeOperations,1);const before=callbacks.filter(x=>x.method==='PATCH').length;await agent.event({Type:'container',Action:'start',Actor:{ID:'abc'}});assert.equal(callbacks.filter(x=>x.method==='PATCH').length,before);await agent.event({Type:'container',Action:'pause',Actor:{ID:'abc'}});assert.ok(callbacks.filter(x=>x.method==='PATCH').length>before);release();await operation;assert.equal(agent.activeOperations,0);const after=callbacks.length;await agent.event({Type:'container',Action:'die',Actor:{ID:'abc'}});assert.ok(callbacks.length>after);});
+test('health_status events patch only the health status while lifecycle events include it alongside state',async t=>{
+ const {agent,docker,callbacks}=await setup(t);
+ const get=docker.getContainer.bind(docker);
+ docker.getContainer=id=>{const container=get(id);container.inspect=async()=>({...fixture,State:{Status:'running',Running:true,ExitCode:0,StartedAt:new Date().toISOString(),Health:{Status:'healthy'}}});return container;};
+ const beforeHealth=callbacks.length;
+ await agent.event({Type:'container',Action:'health_status: healthy',Actor:{ID:'abc'}});
+ const healthPatch=callbacks.slice(beforeHealth).find(x=>x.method==='PATCH');
+ assert.ok(healthPatch);
+ assert.deepEqual(Object.keys(healthPatch.body).sort(),['ContainerID','health_status']);
+ assert.equal(healthPatch.body.health_status,'healthy');
+ const beforeLifecycle=callbacks.length;
+ await agent.event({Type:'container',Action:'start',Actor:{ID:'abc'}});
+ const lifecyclePatch=callbacks.slice(beforeLifecycle).find(x=>x.method==='PATCH');
+ assert.ok(lifecyclePatch);
+ assert.equal(lifecyclePatch.body.health_status,'healthy');
+ assert.equal(lifecyclePatch.body.state,'running');
+});
+test('health_status events are ignored without a configured management URL',async t=>{
+ const {agent,callbacks}=await setup(t);
+ agent.store.config.netbox_url=undefined;
+ const before=callbacks.length;
+ await agent.event({Type:'container',Action:'health_status: unhealthy',Actor:{ID:'abc'}});
+ assert.equal(callbacks.length,before);
+});
 test('operation none retains the legacy combined restart-policy update and optional rename',async t=>{const {agent,calls,callbacks}=await setup(t);await agent.write('PUT','containers',{id:7,ContainerID:'demo',name:'saved-name',operation:'none',restart_policy:'always'});assert.ok(calls.some(x=>x.path==='/containers/abc/update'&&x.body.RestartPolicy.Name==='always'));assert.ok(calls.some(x=>x.path==='/containers/abc/rename'&&x.query==='?name=saved-name'));assert.equal(callbacks.some(x=>x.method==='PATCH'),false);});
 test('cross-site browser GETs cannot register an endpoint or trigger inventory writes without an Origin header',async t=>{const {api,store}=await setup(t);const original=store.config.netbox_url;const headers={'sec-fetch-site':'cross-site'};assert.equal((await api('/api/engine/endpoint?url=https://attacker.example','GET',undefined,headers)).status,403);assert.equal(store.config.netbox_url,original);assert.equal((await api('/api/engine/containers','GET',undefined,headers)).status,403);assert.equal((await api('/api/engine/endpoint','GET')).status,202);});
 

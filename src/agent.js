@@ -199,13 +199,19 @@ export class Agent {
   }
   async event(event) {
     if (event.Type === 'image') return this.registries(false);
-    if (event.Type !== 'container' || !['start','restart','stop','kill','oom','die','pause','unpause'].includes(event.Action) || !this.store.config.netbox_url) return;
+    // Docker reports a health change as a container event with Action "health_status: <status>".
+    const isHealthChange = typeof event.Action === 'string' && event.Action.startsWith('health_status');
+    if (event.Type !== 'container' || !this.store.config.netbox_url) return;
+    if (!isHealthChange && !['start','restart','stop','kill','oom','die','pause','unpause'].includes(event.Action)) return;
     if (this.activeOperations > 0 && !['pause', 'unpause'].includes(event.Action)) return;
     const c = await this.docker.getContainer(event.id || event.Actor.ID).inspect();
     const found = await this.netbox.resource('GET', 'containers', undefined, `?host_id=${encodeURIComponent(this.store.config.id)}&name=${encodeURIComponent(c.Name.replace(/^\//, ''))}`);
     if (found?.count === 1) {
       const record = containerRecord(c, this.store.config.id, found.results[0].id);
-      await this.netbox.resource('PATCH', 'containers', { state: record.state, ContainerID: c.Id, operation: 'none', exitCode: record.exitCode, status: record.status }, `${record.id}/`);
+      const patch = isHealthChange
+        ? { health_status: record.health_status, ContainerID: c.Id }
+        : { state: record.state, ContainerID: c.Id, operation: 'none', exitCode: record.exitCode, status: record.status, health_status: record.health_status };
+      await this.netbox.resource('PATCH', 'containers', patch, `${record.id}/`);
     }
   }
   async watch() {

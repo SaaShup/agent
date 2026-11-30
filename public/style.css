@@ -78,6 +78,9 @@ dd { margin: 6px 0 0; overflow-wrap: anywhere; font-weight: 500; }
 .badge.exited, .badge.dead { background: #fce7eb; color: #9d3045; }
 .badge.paused, .badge.restarting { background: #fff0d2; color: #80500c; }
 .badge.created { background: #eaf0ff; color: #3157a1; }
+.badge.health-healthy { background: #e2f5eb; color: #087456; }
+.badge.health-unhealthy { background: #fce7eb; color: #9d3045; }
+.badge.health-starting { background: #fff0d2; color: #80500c; }
 .card .actions { justify-content: flex-start; flex-wrap: wrap; }
 .card .actions button { font-size: 12px; padding: 8px 11px; }
 .button-icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -204,9 +207,9 @@ main.documentation { margin-left: 0; }
 [data-theme="dark"] nav a[aria-current=page] span, [data-theme="dark"] .resource-usage .usage-count { background: #25516e; color: #b6e7ff; }
 [data-theme="dark"] .section-heading h2 span, [data-theme="dark"] .config-group summary, [data-theme="dark"] .tabs button:hover { background: #1a3045; color: var(--ink); }
 [data-theme="dark"] .action-accent { color: #9ddcff; background: #173b56; border-color: #315e7c; }
-[data-theme="dark"] .action-positive, [data-theme="dark"] .badge.running { color: #8fe1b7; background: #193e35; border-color: #35624f; }
-[data-theme="dark"] .action-warning, [data-theme="dark"] .badge.paused, [data-theme="dark"] .badge.restarting, [data-theme="dark"] .prune-warning { color: #f5d28c; background: #3d3321; border-color: #6e5931; }
-[data-theme="dark"] .danger, [data-theme="dark"] .action-danger, [data-theme="dark"] .badge.exited, [data-theme="dark"] .badge.dead { color: #ffb4bf; background: #432b38; border-color: #75434f; }
+[data-theme="dark"] .action-positive, [data-theme="dark"] .badge.running, [data-theme="dark"] .badge.health-healthy { color: #8fe1b7; background: #193e35; border-color: #35624f; }
+[data-theme="dark"] .action-warning, [data-theme="dark"] .badge.paused, [data-theme="dark"] .badge.restarting, [data-theme="dark"] .badge.health-starting, [data-theme="dark"] .prune-warning { color: #f5d28c; background: #3d3321; border-color: #6e5931; }
+[data-theme="dark"] .danger, [data-theme="dark"] .action-danger, [data-theme="dark"] .badge.exited, [data-theme="dark"] .badge.dead, [data-theme="dark"] .badge.health-unhealthy { color: #ffb4bf; background: #432b38; border-color: #75434f; }
 [data-theme="dark"] .badge.created { color: #b9caff; background: #293955; }
 [data-theme="dark"] #error { color: #ffbbc0; background: #432b38; border-color: #75434f; }
 [data-theme="dark"] #prune-error, [data-theme="dark"] #ssh-error { color: #ffb4bf; }

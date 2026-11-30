@@ -29,16 +29,43 @@ export function resourceLimits(d = {}) {
   }
   return limits;
 }
+// Docker's HealthConfig durations are nanoseconds; paashup/the agent's own create
+// payload carries them in seconds (what a human types), so each direction converts.
+function healthcheckSeconds(ns, fallback) {
+  return ns ? Math.round(ns / 1e9) : fallback;
+}
+// Reported for sync: the configured healthcheck, or null when none is set (Docker omits
+// `Config.Healthcheck`, or sets a `Test: ["NONE"]` override disabling an image's own).
+function reportedHealthcheck(cfg) {
+  const hc = cfg.Healthcheck;
+  if (!hc?.Test?.length || hc.Test[0] === 'NONE') return null;
+  return { test: hc.Test, interval: healthcheckSeconds(hc.Interval, 30), timeout: healthcheckSeconds(hc.Timeout, 30), retries: hc.Retries || 3, start_period: healthcheckSeconds(hc.StartPeriod, 0) };
+}
+// Docker keeps State.Health.Status frozen at its last value once the container stops
+// (e.g. "unhealthy" from right before it exited) instead of clearing it — reporting that
+// while stopped would read as "still failing its healthcheck", which a healthcheck that
+// isn't even running can't be. `docker ps` hides the health suffix the same way once a
+// container isn't running, so mirror that here.
+function reportedHealthStatus(state) {
+  return state.Running ? state.Health?.Status || 'none' : 'none';
+}
+// Applied on create/recreate: `d.healthcheck.test` is already Docker's own Test array
+// shape (e.g. ["CMD-SHELL", "curl -f http://localhost/"]), from the paashup container form.
+function healthcheckConfig(healthcheck) {
+  if (!healthcheck?.test?.length) return undefined;
+  const ns = (seconds, fallback) => Math.round((Number(seconds) || fallback) * 1e9);
+  return { Test: healthcheck.test, Interval: ns(healthcheck.interval, 30), Timeout: ns(healthcheck.timeout, 30), Retries: Number(healthcheck.retries) || 3, StartPeriod: ns(healthcheck.start_period, 0) };
+}
 export function containerRecord(c, host, id) {
   const cfg = c.Config || {}, hc = c.HostConfig || {}, ns = c.NetworkSettings || {}, state = c.State || {};
   const bindings = hc.PortBindings || ns.Ports || {};
-  return { id, host, name: c.Name?.replace(/^\//, ''), hostname: cfg.Hostname, exitCode: state.ExitCode, state: state.Status, operation: 'none', status: state.Status === 'running' ? `running ${Math.ceil((Date.now() - Date.parse(state.StartedAt)) / 86400000)}d` : 'na', restart_policy: hc.RestartPolicy?.Name || 'no', memory_limit: hc.Memory || 0, cpu_limit: (hc.NanoCpus || 0) / 1e9, image: { host, ImageID: c.Image }, HealthCheck: cfg.Healthcheck, ContainerID: c.Id, cap_add: hc.CapAdd?.map(x => x.replace(/^CAP_/, '')) ?? hc.CapAdd, cap_drop: hc.CapDrop?.map(x => x.replace(/^CAP_/, '')) ?? hc.CapDrop, extra_hosts: hc.ExtraHosts, pid_mode: hc.PidMode, network_settings: Object.keys(ns.Networks || {}).map(name => ({ network: { host, name } })), ports: Object.entries(bindings).map(([key, value]) => ({ public_port: hc.PortBindings ? value?.[0]?.HostPort || 0 : -1, private_port: key.split('/')[0], type: key.split('/')[1] })), env: (cfg.Env || []).map(x => { const i = x.indexOf('='); return { var_name: i < 0 ? x : x.slice(0, i), value: i < 0 ? '' : x.slice(i + 1) }; }), labels: pairs(cfg.Labels), devices: hc.Devices?.map(x => ({ container_path: x.PathInContainer, host_path: x.PathOnHost })), mounts: (c.Mounts || []).filter(x => x.Type === 'volume').map(x => ({ source: x.Destination, volume: { name: x.Name, host }, read_only: !x.RW })), binds: (c.Mounts || []).filter(x => x.Type === 'bind').map(x => ({ host_path: x.Source, container_path: x.Destination, read_only: !x.RW })), log_driver: hc.LogConfig?.Type, log_driver_options: pairs(hc.LogConfig?.Config, 'option_name'), cmd: cfg.Cmd, secOpt: hc.SecurityOpt, sysctls: pairs(hc.Sysctls) };
+  return { id, host, name: c.Name?.replace(/^\//, ''), hostname: cfg.Hostname, exitCode: state.ExitCode, state: state.Status, operation: 'none', status: state.Status === 'running' ? `running ${Math.ceil((Date.now() - Date.parse(state.StartedAt)) / 86400000)}d` : 'na', restart_policy: hc.RestartPolicy?.Name || 'no', memory_limit: hc.Memory || 0, cpu_limit: (hc.NanoCpus || 0) / 1e9, image: { host, ImageID: c.Image }, healthcheck: reportedHealthcheck(cfg), health_status: reportedHealthStatus(state), ContainerID: c.Id, cap_add: hc.CapAdd?.map(x => x.replace(/^CAP_/, '')) ?? hc.CapAdd, cap_drop: hc.CapDrop?.map(x => x.replace(/^CAP_/, '')) ?? hc.CapDrop, extra_hosts: hc.ExtraHosts, pid_mode: hc.PidMode, network_settings: Object.keys(ns.Networks || {}).map(name => ({ network: { host, name } })), ports: Object.entries(bindings).map(([key, value]) => ({ public_port: hc.PortBindings ? value?.[0]?.HostPort || 0 : -1, private_port: key.split('/')[0], type: key.split('/')[1] })), env: (cfg.Env || []).map(x => { const i = x.indexOf('='); return { var_name: i < 0 ? x : x.slice(0, i), value: i < 0 ? '' : x.slice(i + 1) }; }), labels: pairs(cfg.Labels), devices: hc.Devices?.map(x => ({ container_path: x.PathInContainer, host_path: x.PathOnHost })), mounts: (c.Mounts || []).filter(x => x.Type === 'volume').map(x => ({ source: x.Destination, volume: { name: x.Name, host }, read_only: !x.RW })), binds: (c.Mounts || []).filter(x => x.Type === 'bind').map(x => ({ host_path: x.Source, container_path: x.Destination, read_only: !x.RW })), log_driver: hc.LogConfig?.Type, log_driver_options: pairs(hc.LogConfig?.Config, 'option_name'), cmd: cfg.Cmd, secOpt: hc.SecurityOpt, sysctls: pairs(hc.Sysctls) };
 }
 export function createOptions(d, full = false) {
   const base = { name: d.name, Image: full ? d.image?.ImageID || `${d.image?.name}:${d.image?.version || 'latest'}` : `${d.image?.name}:${d.image?.version || 'latest'}`, Hostname: d.hostname, HostConfig: { CapAdd: d.cap_add, CapDrop: d.cap_drop, ...resourceLimits(d) } };
   if (!full) return base;
   const ports = (d.ports || []).filter(x => x.public_port !== -1);
-  return { ...base, Env: (d.env || []).map(x => `${x.var_name}=${x.value}`), Labels: object(d.labels, 'key'), Cmd: d.cmd, ExposedPorts: Object.fromEntries(ports.map(x => [`${x.private_port}/${x.type}`, {}])), NetworkingConfig: { EndpointsConfig: Object.fromEntries((d.network_settings || []).slice(0, 1).map(x => [x.network.name, { NetworkID: x.network.NetworkID }])) }, HostConfig: { ...base.HostConfig, PidMode: d.pid_mode, ExtraHosts: d.extra_hosts, SecurityOpt: d.secOpt, PortBindings: Object.fromEntries(ports.map(x => [`${x.private_port}/${x.type}`, [{ HostIp: '', HostPort: String(x.public_port) }]])), Devices: (d.devices || []).map(x => ({ PathInContainer: x.container_path, PathOnHost: x.host_path, CgroupPermissions: 'rwm' })), Mounts: [...(d.mounts || []).map(x => ({ Target: x.source, Type: 'volume', Source: x.volume.name, ReadOnly: x.read_only })), ...(d.binds || []).map(x => ({ Target: x.container_path, Type: 'bind', Source: x.host_path, ReadOnly: x.read_only, BindOptions: { CreateMountpoint: true } }))], RestartPolicy: { Name: d.restart_policy || 'no' }, NetworkMode: (d.network_settings || []).some(x => x.network.driver === 'host') ? 'host' : undefined, LogConfig: { Type: d.log_driver || 'json-file', Config: object(d.log_driver_options, 'option_name') }, Sysctls: object(d.sysctls, 'key') } };
+  return { ...base, Env: (d.env || []).map(x => `${x.var_name}=${x.value}`), Labels: object(d.labels, 'key'), Cmd: d.cmd, Healthcheck: healthcheckConfig(d.healthcheck), ExposedPorts: Object.fromEntries(ports.map(x => [`${x.private_port}/${x.type}`, {}])), NetworkingConfig: { EndpointsConfig: Object.fromEntries((d.network_settings || []).slice(0, 1).map(x => [x.network.name, { NetworkID: x.network.NetworkID }])) }, HostConfig: { ...base.HostConfig, PidMode: d.pid_mode, ExtraHosts: d.extra_hosts, SecurityOpt: d.secOpt, PortBindings: Object.fromEntries(ports.map(x => [`${x.private_port}/${x.type}`, [{ HostIp: '', HostPort: String(x.public_port) }]])), Devices: (d.devices || []).map(x => ({ PathInContainer: x.container_path, PathOnHost: x.host_path, CgroupPermissions: 'rwm' })), Mounts: [...(d.mounts || []).map(x => ({ Target: x.source, Type: 'volume', Source: x.volume.name, ReadOnly: x.read_only })), ...(d.binds || []).map(x => ({ Target: x.container_path, Type: 'bind', Source: x.host_path, ReadOnly: x.read_only, BindOptions: { CreateMountpoint: true } }))], RestartPolicy: { Name: d.restart_policy || 'no' }, NetworkMode: (d.network_settings || []).some(x => x.network.driver === 'host') ? 'host' : undefined, LogConfig: { Type: d.log_driver || 'json-file', Config: object(d.log_driver_options, 'option_name') }, Sysctls: object(d.sysctls, 'key') } };
 }
 export function imageRecord(image, host, registries = []) {
   const ref = image.RepoTags?.[0] || image.RepoDigests?.[0] || image.Id;
