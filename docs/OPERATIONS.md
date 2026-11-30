@@ -77,7 +77,7 @@ Content-Type: application/json
 }
 ```
 
-The destination agent fetches the archive and restores it. The destination volume must be absent or empty, and no attached container may be running. Source credentials are sent as HTTP Basic authentication and are not stored.
+The destination agent fetches the archive and restores it. The destination volume must already exist and be empty, and no attached container may be running. A missing destination returns HTTP 404. Source credentials are sent as HTTP Basic authentication and are not stored.
 
 ## Dashboard
 

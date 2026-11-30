@@ -43,6 +43,10 @@ test('real Docker same-agent backup and restore preserves files and keeps source
   assert.equal((await attached.inspect()).State.Running, true);
   const { url } = await response.json();
   assert.equal((await fetch(url)).status, 401);
+  const missing = await post('/api/engine/volumes/restore', { name: destination, source_url: url });
+  assert.equal(missing.status, 404);
+  assert.deepEqual(await missing.json(), { message: 'Destination volume not found' });
+  await docker.createVolume({ Name: destination });
   const restore = await post('/api/engine/volumes/restore', { name: destination, source_url: url, source_username: 'test-agent', source_password: 'test-password' });
   assert.equal(restore.status, 200, await restore.clone().text());
   const check = await agent.volumeManager.helper(destination);

@@ -30,6 +30,5 @@ try {
   manager.fetchArchive = async () => Readable.from([gzipSync('content')]);
   assert.deepEqual(await manager.restore('data', 'http://example.test'), { name: 'data', restored: true });
   manager.docker.listVolumes = async () => ({});
-  manager.docker.createVolume = async () => {};
-  assert.deepEqual(await manager.restore('data', 'http://example.test'), { name: 'data', restored: true });
+  await assert.rejects(manager.restore('data', 'http://example.test'), { statusCode: 404 });
 } finally { await fs.rm(directory, { recursive: true, force: true }); }

@@ -288,11 +288,9 @@ export class Volumes {
   async restore(name, sourceUrl, username, password) {
     const input = volumeInput({ name });
     const existing = ((await this.docker.listVolumes()).Volumes || []).find(volume => volume.Name === input.name);
-    if (existing) {
-      const attached = await this.volumeAttachedContainers(input.name);
-      if (attached.some(item => item.inspect.State?.Running)) throw invalid('Destination volume is attached to a running container; stop it before restore', 409);
-    }
-    if (!existing) await this.docker.createVolume({ Name: input.name, Driver: 'local' });
+    if (!existing) throw invalid('Destination volume not found', 404);
+    const attached = await this.volumeAttachedContainers(input.name);
+    if (attached.some(item => item.inspect.State?.Running)) throw invalid('Destination volume is attached to a running container; stop it before restore', 409);
     const helper = await this.helper(input.name, '/destination');
     try {
       const empty = await this.helperExec(helper, 'if test -z "$(ls -A /destination)"; then echo EMPTY; else echo NOT_EMPTY; fi');

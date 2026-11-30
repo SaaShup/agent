@@ -95,14 +95,18 @@ test('transfer helper starts and executes commands, reporting failures', async (
   }
 });
 
-test('restore creates an absent destination and cleans its helper after download and archive failures', async () => {
+test('restore rejects an absent destination and cleans its helper after download and archive failures', async () => {
   const created = [], removed = [];
-  const manager = new Volumes({ listVolumes: async () => ({ Volumes: [] }), createVolume: async input => created.push(input) }, {});
+  let exists = false;
+  const manager = new Volumes({ listVolumes: async () => ({ Volumes: exists ? [{ Name: 'new-volume' }] : [] }), listContainers: async () => [], createVolume: async input => created.push(input) }, {});
   manager.helper = async () => ({ remove: async options => removed.push(options), putArchive: (stream, options, callback) => { stream.resume(); stream.once('end', () => callback()); stream.once('error', callback); } });
   manager.helperExec = async () => Buffer.from('EMPTY');
   manager.fetchArchive = async () => Readable.from([gzipSync('valid tar bytes')]);
+  await assert.rejects(manager.restore('new-volume', 'http://source.test'), { statusCode: 404, message: 'Destination volume not found' });
+  assert.deepEqual(created, []);
+  assert.deepEqual(removed, []);
+  exists = true;
   assert.deepEqual(await manager.restore('new-volume', 'http://source.test'), { name: 'new-volume', restored: true });
-  assert.deepEqual(created[0], { Name: 'new-volume', Driver: 'local' });
   manager.fetchArchive = async () => { throw Error('download interrupted'); };
   await assert.rejects(manager.restore('new-volume', 'http://source.test'), /download interrupted/);
   manager.fetchArchive = async () => Readable.from(['not a gzip archive']);
