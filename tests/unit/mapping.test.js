@@ -55,6 +55,36 @@ test('recreation maps complete writable configuration without shell interpolatio
  const d={...containerRecord(c,5),image:{ImageID:'sha256:image'},hostname:"host'$(touch /tmp/injected)",ports:[{private_port:80,public_port:8080,type:'tcp'},{private_port:81,public_port:-1,type:'udp'}],network_settings:[{network:{name:'host',driver:'host'}}],secOpt:['no-new-privileges'],pid_mode:'host',extra_hosts:['x:1.2.3.4']};
  const o=createOptions(d,true);assert.equal(o.Hostname,d.hostname);assert.equal(o.Image,'sha256:image');assert.deepEqual(o.Env,['A=x=y','EMPTY=']);assert.equal(o.HostConfig.NetworkMode,'host');assert.equal(o.HostConfig.Mounts.length,2);assert.equal(o.HostConfig.Mounts[0].ReadOnly,true);assert.equal(o.HostConfig.Devices[0].CgroupPermissions,'rwm');assert.deepEqual(o.ExposedPorts,{'80/tcp':{}});assert.deepEqual(o.HostConfig.PortBindings['80/tcp'],[{HostIp:'',HostPort:'8080'}]);assert.deepEqual(o.HostConfig.SecurityOpt,d.secOpt);assert.deepEqual(o.HostConfig.Sysctls,{'net.ipv4.ip_forward':'1'});
 });
+test('healthcheck reporting converts Docker\'s nanosecond config to seconds, applies defaults, and surfaces null when disabled',()=>{
+ const withHealth=containerRecord({...c,Config:{...c.Config,Healthcheck:{Test:['CMD-SHELL','curl -f http://localhost'],Interval:10e9,Timeout:5e9,Retries:5,StartPeriod:20e9}},State:{Status:'running',Running:true,StartedAt:new Date().toISOString(),Health:{Status:'healthy'}}},5,7);
+ assert.deepEqual(withHealth.healthcheck,{test:['CMD-SHELL','curl -f http://localhost'],interval:10,timeout:5,retries:5,start_period:20});
+ assert.equal(withHealth.health_status,'healthy');
+ const defaults=containerRecord({...c,Config:{...c.Config,Healthcheck:{Test:['CMD','true']}}},5,7);
+ assert.deepEqual(defaults.healthcheck,{test:['CMD','true'],interval:30,timeout:30,retries:3,start_period:0});
+ const disabled=containerRecord({...c,Config:{...c.Config,Healthcheck:{Test:['NONE']}}},5,7);
+ assert.equal(disabled.healthcheck,null);
+ const emptyTest=containerRecord({...c,Config:{...c.Config,Healthcheck:{Test:[]}}},5,7);
+ assert.equal(emptyTest.healthcheck,null);
+ const noTest=containerRecord({...c,Config:{...c.Config,Healthcheck:{}}},5,7);
+ assert.equal(noTest.healthcheck,null);
+ const none=containerRecord(c,5,7);
+ assert.equal(none.healthcheck,null);
+ assert.equal(none.health_status,'none');
+});
+test('health status is hidden once the container stops, even when Docker kept the last health value, and absent when nothing is configured',()=>{
+ const stopped=containerRecord({...c,State:{Status:'exited',Running:false,Health:{Status:'unhealthy'}}},5,7);
+ assert.equal(stopped.health_status,'none');
+ const runningNoHealth=containerRecord({...c,State:{Status:'running',Running:true,StartedAt:new Date().toISOString()}},5,7);
+ assert.equal(runningNoHealth.health_status,'none');
+});
+test('healthcheck create options translate seconds into Docker\'s nanosecond HealthConfig and omit when absent',()=>{
+ const o=createOptions({name:'demo',image:{name:'alpine'},healthcheck:{test:['CMD-SHELL','curl -f http://localhost'],interval:15,timeout:3,retries:2,start_period:5}},true);
+ assert.deepEqual(o.Healthcheck,{Test:['CMD-SHELL','curl -f http://localhost'],Interval:15e9,Timeout:3e9,Retries:2,StartPeriod:5e9});
+ const bare=createOptions({name:'demo',image:{name:'alpine'},healthcheck:{test:['CMD','true']}},true);
+ assert.deepEqual(bare.Healthcheck,{Test:['CMD','true'],Interval:30e9,Timeout:30e9,Retries:3,StartPeriod:0});
+ assert.equal(createOptions({name:'demo',image:{name:'alpine'}},true).Healthcheck,undefined);
+ assert.equal(createOptions({name:'demo',image:{name:'alpine'},healthcheck:{test:[]}},true).Healthcheck,undefined);
+});
 test('image mapping handles registry ports, digests and untagged images',()=>{
  const r=imageRecord({RepoTags:['localhost:5000/ns/app:v1'],RepoDigests:['localhost:5000/ns/app@sha256:abc'],Id:'sha256:x',Size:1048576},1,[{id:9,images:['localhost:5000/ns/app:v1']}]);assert.equal(r.name,'localhost:5000/ns/app');assert.equal(r.version,'v1');assert.equal(r.Digest,'sha256:abc');assert.equal(r.registry.id,9);assert.equal(r.size,1);
  assert.equal(imageRecord({Id:'sha256:x',Size:1},1).version,'<none>');

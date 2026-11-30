@@ -114,6 +114,8 @@ async function operation(c, op) {
 function containerCard(c) {
   const card = node('article', undefined, 'card'); card.dataset.name = c.Name;
   card.append(node('h3', c.Name.replace(/^\//, '')), node('p', c.Config.Image, 'meta'), node('span', c.State.Status, `badge ${c.State.Status}`));
+  const health = c.State.Running ? c.State.Health?.Status : undefined;
+  if (health) card.append(node('span', health, `badge health-${health}`));
   const actions = node('div', undefined, 'actions');
   for (const op of ['start','stop','restart','kill','pause','unpause','rename']) { const b = button(op, () => operation(c, op)); b.dataset.action = op; actions.append(b); }
   actions.append(button('Remove', async () => { if (!confirm(`Remove ${c.Name}?`)) return; notify('Delete container'); await api('/api/engine/containers', 'DELETE', { data: { ContainerID: c.Id, name: c.Name } }); await waitFor(async () => !(await api('/api/containers')).some(x => x.Id === c.Id)); await refresh(); dismiss(); }, 'danger'));
@@ -254,7 +256,7 @@ let editType, editMethod;
 function edit(type, method = 'POST', data) {
   if (type === 'containers' && method === 'PUT' && isAgent({ Id: data.ContainerID })) throw Error('The agent cannot recreate its own container');
   editType = type; editMethod = method; $('#resource-title').textContent = `${method === 'PUT' ? (type === 'volumes' ? 'Update' : 'Recreate') : type === 'images' ? 'Pull' : 'Create'} ${type}`;
-  const templates = { containers: {name:'my-container',state:'none',memory_limit:0,cpu_limit:0,image:{name:'nginx',version:'alpine'}}, images:{name:'nginx',version:'alpine',size:0,ImageID:null}, networks:{name:'my-network',driver:'bridge',subnet:'172.30.0.0/16',state:'creating'}, volumes:{name:'my-volume',driver:'local',max_size:0} };
+  const templates = { containers: {name:'my-container',state:'none',memory_limit:0,cpu_limit:0,image:{name:'nginx',version:'alpine'},healthcheck:{test:['CMD-SHELL','curl -f http://localhost/ || exit 1'],interval:30,timeout:30,retries:3,start_period:0}}, images:{name:'nginx',version:'alpine',size:0,ImageID:null}, networks:{name:'my-network',driver:'bridge',subnet:'172.30.0.0/16',state:'creating'}, volumes:{name:'my-volume',driver:'local',max_size:0} };
   $('#volume-limit-label').hidden = type !== 'volumes';
   $('#volume-name-label').hidden = type !== 'volumes';
   $('#volume-type-label').hidden = type !== 'volumes';
