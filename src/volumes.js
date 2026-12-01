@@ -1,8 +1,14 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { readdir, statfs } from 'node:fs/promises';
+import { readdir, statfs, mkdir, stat, unlink, writeFile, readFile } from 'node:fs/promises';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+import { createGzip, createGunzip } from 'node:zlib';
+import http from 'node:http';
+import https from 'node:https';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { diskUsage } from './docker.js';
+import { diskUsage, demux } from './docker.js';
 
 export const projectLabel = 'com.saashup.quota.project';
 const invalid = (message, statusCode = 409) => Object.assign(Error(message), { statusCode });
@@ -20,6 +26,9 @@ export class Volumes {
     this.tools = options.tools || new QuotaTools(this.root);
     this.enabled = options.enabled ?? Boolean(process.env.VOLUME_QUOTA_HOST_ROOT);
     this.pending = Promise.resolve();
+    this.backupCleanup = setInterval(() => this.cleanupBackups().catch(error => this.writeError(error.message)), 60000);
+    this.backupCleanup.unref();
+    this.cleanupBackups().catch(error => this.writeError(error.message));
   }
   async capabilities() {
     try {
@@ -159,6 +168,139 @@ export class Volumes {
     await this.docker.getVolume(name).remove();
     await this.tools.quota(path.join(this.root, root, 'volumes'), record.project, 0);
     return {};
+  }
+  backupDirectory() { return path.join(process.env.DATAPATH || '/data', 'volume-backups'); }
+  async cleanupBackups() {
+    let files;
+    try { files = await readdir(this.backupDirectory()); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
+    for (const file of files.filter(name => /^[a-f0-9-]{36}\.json$/.test(name))) {
+      const id = file.slice(0, -5);
+      try { await this.backupMetadata(id); } catch (error) { if (error.statusCode !== 410 && error.statusCode !== 404) this.writeError(error.message); }
+    }
+  }
+  async volumeAttachedContainers(name) {
+    const attached = [];
+    for (const item of await this.docker.listContainers({ all: true })) {
+      const container = this.docker.getContainer(item.Id);
+      const inspect = await container.inspect();
+      if ((inspect.Mounts || []).some(mount => mount.Type === 'volume' && mount.Name === name)) attached.push({ container, inspect });
+    }
+    return attached;
+  }
+  async helper(volumeName, target = '/source', readOnly = false) {
+    let image;
+    if (process.env.HOSTNAME) {
+      try { image = (await this.docker.getContainer(process.env.HOSTNAME).inspect()).Config?.Image; } catch {}
+    }
+    if (!image) throw invalid('Unable to determine the agent image for volume transfer', 503);
+    const container = await this.docker.createContainer({
+      name: `saashup-volume-transfer-${randomUUID()}`,
+      Image: image,
+      User: '0',
+      Entrypoint: ['/bin/sh', '-c'],
+      Cmd: ['sleep 3600'],
+      // The agent image declares VOLUME /data; mask it so Docker does not
+      // create an unrelated anonymous volume for every transfer helper.
+      HostConfig: { Tmpfs: { '/data': 'size=1m' }, Mounts: [{ Type: 'volume', Source: volumeName, Target: target, ReadOnly: readOnly }] },
+    });
+    try { await container.start(); }
+    catch (error) { await container.remove({ force: true, v: true }).catch(() => {}); throw error; }
+    return container;
+  }
+  async helperExec(container, command) {
+    const exec = await container.exec({ Cmd: ['/bin/sh', '-c', command], AttachStdout: true, AttachStderr: true, Tty: false });
+    const stream = await exec.start({ Detach: false, Tty: false });
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const result = await exec.inspect();
+    const output = demux(Buffer.concat(chunks));
+    if (result.ExitCode !== 0) throw invalid(`Volume helper command failed: ${output.toString('utf8').trim() || 'unknown error'}`, 500);
+    return output;
+  }
+  async browse(name, requested = '') {
+    const input = volumeInput({ name });
+    if (typeof requested !== 'string' || requested.length > 4096 || requested.startsWith('/') || requested.includes('\0') || requested.split('/').some(part => part === '..' || part === '.')) throw invalid('Invalid volume path', 400);
+    if (!((await this.docker.listVolumes()).Volumes || []).some(volume => volume.Name === input.name)) throw invalid('Volume not found', 404);
+    const helper = await this.helper(input.name, '/source', true);
+    try {
+      const exec = await helper.exec({ Cmd: ['node', '/app/src/volume-browser.js', requested], AttachStdout: true, AttachStderr: true, Tty: false });
+      const stream = await exec.start({ Detach: false, Tty: false });
+      const chunks = []; let size = 0;
+      for await (const chunk of stream) { size += chunk.length; if (size > 3 * 1024 * 1024) { stream.destroy(); throw invalid('Browser output is too large', 413); } chunks.push(chunk); }
+      let result;
+      try { result = JSON.parse(demux(Buffer.concat(chunks)).toString('utf8')); } catch { throw invalid('Unable to read volume contents', 502); }
+      if ((await exec.inspect()).ExitCode !== 0 || result.error) throw invalid(result.error || 'Unable to read volume contents', 400);
+      return result;
+    } finally { await helper.remove({ force: true, v: true }).catch(() => {}); }
+  }
+  async backup(name) {
+    const input = volumeInput({ name });
+    const volumes = ((await this.docker.listVolumes()).Volumes || []);
+    if (!volumes.some(volume => volume.Name === input.name)) throw invalid('Volume not found', 404);
+    await mkdir(this.backupDirectory(), { recursive: true });
+    const id = randomUUID();
+    const filename = path.join(this.backupDirectory(), `${id}.tar.gz`);
+    const helper = await this.helper(input.name, '/source');
+    try {
+      const archive = await helper.getArchive({ path: '/source/.' });
+      try { await pipeline(archive, createGzip({ level: 6 }), createWriteStream(filename, { mode: 0o600 })); } catch (error) { await unlink(filename).catch(() => {}); throw error; }
+      const info = await stat(filename);
+      const created = Date.now();
+      const created_at = new Date(created).toISOString();
+      const expires = new Date(created + 60 * 60 * 1000).toISOString();
+      await writeFile(path.join(this.backupDirectory(), `${id}.json`), JSON.stringify({ id, name: input.name, filename, size: info.size, created_at, expires }), { mode: 0o600 });
+      return { backup_id: id, created_at, name: input.name, size: info.size, expires, download_path: `/api/volumes/backups/${encodeURIComponent(id)}/download` };
+    } finally { await helper.remove({ force: true, v: true }).catch(() => {}); }
+  }
+  writeError(message) { console.error(JSON.stringify({ name: 'agent-volume-backup', level: 'error', msg: message })); }
+  async backupMetadata(id) {
+    if (!/^[-a-zA-Z0-9]+$/.test(id)) throw invalid('Invalid backup id', 400);
+    let metadata;
+    try { metadata = JSON.parse(await readFile(path.join(this.backupDirectory(), `${id}.json`), 'utf8')); }
+    catch (error) { if (error.code === 'ENOENT') throw invalid('Backup not found', 404); throw error; }
+    metadata.filename = path.join(this.backupDirectory(), `${id}.tar.gz`);
+    if (Date.parse(metadata.expires) <= Date.now()) {
+      await Promise.all([unlink(metadata.filename).catch(() => {}), unlink(path.join(this.backupDirectory(), `${id}.json`)).catch(() => {})]);
+      throw invalid('Backup has expired', 410);
+    }
+    return metadata;
+  }
+  async downloadBackup(id) { return this.backupMetadata(id); }
+  fetchArchive(url, username, password) {
+    return new Promise((resolve, reject) => {
+      const parsed = new URL(url);
+      if (!['http:', 'https:'].includes(parsed.protocol)) return reject(invalid('source_url must use HTTP or HTTPS', 400));
+      const client = parsed.protocol === 'https:' ? https : http;
+      const headers = {};
+      if (username !== undefined || password !== undefined) {
+        if (typeof username !== 'string' || typeof password !== 'string') return reject(invalid('source_username and source_password must be strings', 400));
+        headers.Authorization = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
+      }
+      const request = client.request(parsed, { method: 'GET', headers, rejectUnauthorized: !process.env.DISABLE_SSL_CHECK }, response => {
+        if (response.statusCode !== 200) { response.resume(); return reject(invalid(`Source archive download failed with HTTP ${response.statusCode}`, response.statusCode === 401 || response.statusCode === 403 ? response.statusCode : 502)); }
+        resolve(response);
+      });
+      request.setTimeout(30000, () => request.destroy(new Error('Source archive download timed out')));
+      request.on('error', error => reject(error));
+      request.end();
+    });
+  }
+  async restore(name, sourceUrl, username, password) {
+    const input = volumeInput({ name });
+    const existing = ((await this.docker.listVolumes()).Volumes || []).find(volume => volume.Name === input.name);
+    if (!existing) throw invalid('Destination volume not found', 404);
+    const attached = await this.volumeAttachedContainers(input.name);
+    if (attached.some(item => item.inspect.State?.Running)) throw invalid('Destination volume is attached to a running container; stop it before restore', 409);
+    const helper = await this.helper(input.name, '/destination');
+    try {
+      const empty = await this.helperExec(helper, 'if test -z "$(ls -A /destination)"; then echo EMPTY; else echo NOT_EMPTY; fi');
+      if (empty.toString('utf8').trim() !== 'EMPTY') throw invalid('Destination volume is not empty', 409);
+      const response = await this.fetchArchive(sourceUrl, username, password);
+      const gunzip = createGunzip();
+      const upload = new Promise((resolve, reject) => helper.putArchive(gunzip, { path: '/destination', noOverwriteDirNonDir: 'true' }, error => error ? reject(error) : resolve()));
+      await Promise.all([pipeline(response, gunzip), upload]);
+      return { name: input.name, restored: true };
+    } finally { await helper.remove({ force: true, v: true }).catch(() => {}); }
   }
 }
 

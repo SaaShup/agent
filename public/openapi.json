@@ -251,11 +251,11 @@
               }
             }
           },
-          "403": {
-            "description": "The agent cannot recreate its own container"
-          },
           "400": {
             "description": "Invalid resource limits: memory_limit must be 0 or a safe integer of at least 6 MiB in bytes; cpu_limit must be 0 or a positive numeric CPU core count representable in safe integer nanocpus."
+          },
+          "403": {
+            "description": "The agent cannot recreate its own container"
           }
         },
         "summary": "Operate or recreate a container",
@@ -2181,6 +2181,228 @@
           }
         }
       }
+    },
+    "/api/engine/volumes/backup": {
+      "post": {
+        "tags": [
+          "agent volumes"
+        ],
+        "summary": "Create a one-hour volume backup",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "data"
+                ],
+                "properties": {
+                  "data": {
+                    "type": "object",
+                    "required": [
+                      "name"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "data": {
+                  "name": "source-volume"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Backup created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "url",
+                    "backup_id",
+                    "created_at"
+                  ],
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "backup_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Backup creation time in UTC"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Volume not found"
+          },
+          "409": {
+            "description": "Volume transfer conflict"
+          }
+        },
+        "description": "Creates an archive without stopping attached containers. Files modified during backup may yield an inconsistent archive; quiesce the application first if consistency is required."
+      }
+    },
+    "/api/engine/volumes/restore": {
+      "post": {
+        "tags": [
+          "agent volumes"
+        ],
+        "summary": "Fetch and restore a volume backup",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "data"
+                ],
+                "properties": {
+                  "data": {
+                    "type": "object",
+                    "required": [
+                      "name",
+                      "source_url"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "source_url": {
+                        "type": "string",
+                        "format": "uri"
+                      },
+                      "source_username": {
+                        "type": "string"
+                      },
+                      "source_password": {
+                        "type": "string",
+                        "format": "password"
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "data": {
+                  "name": "destination-volume",
+                  "source_url": "https://source-agent:1880/api/volumes/backups/uuid/download",
+                  "source_username": "agent",
+                  "source_password": "secret"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Volume restored"
+          },
+          "400": {
+            "description": "Invalid transfer input"
+          },
+          "404": {
+            "description": "Destination volume not found"
+          },
+          "409": {
+            "description": "Destination is not empty or is attached to a running container"
+          },
+          "410": {
+            "description": "Source backup expired"
+          }
+        }
+      }
+    },
+    "/api/volumes/backups/{backup_id}/download": {
+      "get": {
+        "tags": [
+          "agent volumes"
+        ],
+        "summary": "Download a volume backup archive",
+        "responses": {
+          "200": {
+            "description": "Tar archive compressed with gzip",
+            "content": {
+              "application/gzip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Backup not found"
+          },
+          "410": {
+            "description": "Backup expired"
+          }
+        }
+      }
+    },
+    "/api/volumes/{name}/browse": {
+      "get": {
+        "tags": [
+          "agent volumes"
+        ],
+        "summary": "Browse a volume read-only",
+        "description": "List a directory or preview a text file (up to 1 MiB). Symbolic links cannot be opened.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "description": "Relative path inside the volume; empty for the root.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Directory entries or text file contents",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid path or unsupported file"
+          },
+          "404": {
+            "description": "Volume not found"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3431,7 +3653,7 @@
           "stdout"
         ],
         "example": {
-          "stdout": "total 10\ndrwxr-xr-x  24 user group    768 avr 30 09:57 ./\ndrwxr-xr-x  13 user group    416 mar 13 17:54 ../\ndrwxr-xr-x 435 user group  13920 f\u00e9v 21 18:10 test1/\n-rw-r--r--   1 user group 250200 avr 30 09:57 file1.json\n"
+          "stdout": "total 10\ndrwxr-xr-x  24 user group    768 avr 30 09:57 ./\ndrwxr-xr-x  13 user group    416 mar 13 17:54 ../\ndrwxr-xr-x 435 user group  13920 fév 21 18:10 test1/\n-rw-r--r--   1 user group 250200 avr 30 09:57 file1.json\n"
         }
       },
       "LogsApiContainers200ResponseBody": {

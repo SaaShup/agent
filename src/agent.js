@@ -13,6 +13,10 @@ export class Agent {
     this.chains.set(key, job); this.jobs.add(job); return job;
   }
   async volumes() { return this.volumeManager.list(); }
+  async volumeBrowse(name, path) { return this.volumeManager.browse(name, path); }
+  async volumeBackup(name) { return this.volumeManager.backup(name); }
+  async volumeRestore(name, sourceUrl, username, password) { return this.volumeManager.restore(name, sourceUrl, username, password); }
+  async volumeBackupMetadata(id) { return this.volumeManager.downloadBackup(id); }
   async volumeChange(method, data) {
     if (this.pruning) throw Object.assign(Error('Prune is in progress'), { statusCode: 409 });
     this.activeOperations++;
