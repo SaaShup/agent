@@ -29,4 +29,28 @@ test('log stream follows Docker output, decodes split frames, and closes on disc
   const tty = await fetch(url, { headers: { authorization } });
   streams[1].end('plain tty');
   assert.equal(await tty.text(), 'plain tty');
+  const denied = await fetch(url, { method: 'POST', headers: { authorization } });
+  assert.equal(denied.status, 405); assert.equal(denied.headers.get('allow'), 'GET');
+
+  container.inspect = async () => ({ Config: { Tty: false } });
+  const completed = await fetch(url, { headers: { authorization } });
+  streams[2].end(Buffer.concat([frame(''), frame('complete')]));
+  assert.equal(await completed.text(), 'complete');
+  container.inspect = async () => ({});
+  for (const invalid of [Buffer.from([3, 0, 0, 0, 0, 0, 0, 0]), Buffer.from([1, 1, 0, 0, 0, 0, 0, 0]), Buffer.from([1, 0, 0]), Buffer.from([1, 0, 0, 0, 0, 0, 0, 2, 65])]) {
+    const response = await fetch(url, { headers: { authorization } });
+    streams.at(-1).end(invalid);
+    await assert.rejects(response.text());
+  }
+  let release;
+  container.logs = () => new Promise(resolve => { release = resolve; });
+  const abort = new AbortController();
+  const responseClosed = new Promise(resolve => server.once('request', (req, res) => res.once('close', resolve)));
+  const pending = fetch(url, { headers: { authorization }, signal: abort.signal });
+  while (!release) await new Promise(resolve => setImmediate(resolve));
+  abort.abort(); await assert.rejects(pending); await responseClosed;
+  const lateStream = new PassThrough();
+  const lateClosed = new Promise(resolve => lateStream.once('close', resolve));
+  release(lateStream); await lateClosed;
+  assert.equal(lateStream.destroyed, true);
 });
