@@ -3,6 +3,7 @@ import https from 'node:https';
 import { randomBytes, X509Certificate } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
+import { Transform, pipeline } from 'node:stream';
 import { authenticated, sameOrigin } from './auth.js';
 import { collect } from './docker.js';
 import { networkSubnet, resourceLimits } from './mapping.js';
@@ -91,6 +92,37 @@ export function createServer(agent, tlsOptions) {
       if (prune) {
         if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return send(res, 405, { message: 'Prune requires POST' }); }
         return send(res, 200, await agent.prune(prune[1], await body(req)));
+      }
+      const logStream = route.match(/^\/api\/engine\/containers\/([^/]+)\/logs\/stream$/);
+      if (logStream) {
+        if (req.method !== 'GET') { res.setHeader('Allow', 'GET'); return send(res, 405, { message: 'Log streaming requires GET' }); }
+        const container = agent.docker.getContainer(decodeURIComponent(logStream[1]));
+        const info = await container.inspect();
+        const stream = await container.logs({ stdout: true, stderr: true, timestamps: true, tail: 50, follow: true });
+        if (res.destroyed) { stream.destroy(); return; }
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+        res.flushHeaders();
+        if (info.Config?.Tty) pipeline(stream, res, () => {});
+        else {
+          let header = Buffer.alloc(0), remaining = 0;
+          const decode = new Transform({ transform(chunk, encoding, callback) {
+            while (chunk.length) {
+              if (!remaining) {
+                const needed = 8 - header.length;
+                header = Buffer.concat([header, chunk.subarray(0, needed)]); chunk = chunk.subarray(needed);
+                if (header.length < 8) break;
+                if (header[0] > 2 || header.readUIntBE(1, 3) !== 0) return callback(Error('Invalid Docker log frame'));
+                remaining = header.readUInt32BE(4); header = Buffer.alloc(0);
+                if (!remaining) continue;
+              }
+              const length = Math.min(remaining, chunk.length);
+              this.push(chunk.subarray(0, length)); chunk = chunk.subarray(length); remaining -= length;
+            }
+            callback();
+          }, flush(callback) { callback(header.length || remaining ? Error('Incomplete Docker log frame') : undefined); } });
+          pipeline(stream, decode, res, () => {});
+        }
+        return;
       }
       const extra = route.match(/^\/api\/engine\/containers\/([^/]+)\/(exec|logs|stats|ws)$/);
       if (extra) {
