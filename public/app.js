@@ -10,7 +10,7 @@ document.createElement = (name, options) => {
 };
 const $ = selector => document.querySelector(selector);
 const types = ['containers', 'images', 'networks', 'volumes', 'registries'];
-const state = {}; const sockets = new Set(); let noticeTimer;
+const state = {}; const sockets = new Set(); const logStreams = new Set(); let noticeTimer;
 function node(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
 async function api(path, method = 'GET', data) {
   const res = await fetch(path, { method, headers: data ? { 'Content-Type': 'application/json' } : {}, body: data ? JSON.stringify(data) : undefined });
@@ -53,6 +53,7 @@ const buttonStyles = {
   submit: ['M5 12l4 4L19 6', 'positive'], cancel: ['M6 6l12 12M18 6L6 18', 'neutral'],
   run: ['M8 5l11 7-11 7z', 'positive'], open: ['M4 6l6 6-6 6M13 18h7', 'accent'],
   close: ['M6 6l12 12M18 6L6 18', 'neutral'],
+  fullscreen: ['M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', 'neutral'],
   prune: ['M4 7h16M8 7V4h8v3M6 7l1 14h10l1-14M10 11v6M14 11v6', 'danger'],
   backup: ['M5 3h14v18H5zM8 7h8M8 11h8M8 15h5', 'accent'],
   restore: ['M20 7v5h-5M20 12a8 8 0 1 0-2 6', 'positive'],
@@ -65,10 +66,27 @@ function decorateButton(e, text) {
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path'); path.setAttribute('d', style[0]); svg.append(path);
   e.prepend(svg); e.classList.add(`action-${style[1]}`);
 }
+function viewToolbar(view, closeView, name) {
+  const toolbar = node('div', undefined, 'view-toolbar');
+  const fullscreen = button('Fullscreen', async () => { if (document.fullscreenElement === view) await document.exitFullscreen(); else await view.requestFullscreen(); });
+  fullscreen.lastChild.remove();
+  fullscreen.setAttribute('aria-label', `Fullscreen ${name}`);
+  fullscreen.title = `Fullscreen ${name}`;
+  view.addEventListener('fullscreenchange', () => {
+    const expanded = document.fullscreenElement === view;
+    fullscreen.setAttribute('aria-label', `${expanded ? 'Exit fullscreen' : 'Fullscreen'} ${name}`);
+    fullscreen.title = `${expanded ? 'Exit fullscreen' : 'Fullscreen'} ${name}`;
+    fullscreen.setAttribute('aria-pressed', String(expanded));
+  });
+  const close = button(`Close ${name}`, closeView);
+  close.lastChild.remove(); close.setAttribute('aria-label', `Close ${name}`); close.title = `Close ${name}`;
+  toolbar.append(fullscreen, close); return toolbar;
+}
 function button(text, action, cls) { const e = node('button', text, cls); e.type = 'button'; decorateButton(e, text); e.addEventListener('click', () => Promise.resolve().then(action).catch(error)); return e; }
 async function waitFor(test) { for (let i = 0; i < 30; i++) { await new Promise(r => setTimeout(r, 500)); if (await test()) return; } throw Error('The operation did not finish within 15 seconds. Check the agent logs.'); }
 function navigate() {
   const id = location.hash.slice(1) || 'info';
+  if (id !== 'containers') { for (const controller of logStreams) controller.abort(); logStreams.clear(); }
   for (const section of document.querySelectorAll('main > section')) section.hidden = section.id !== id;
   for (const a of document.querySelectorAll('nav a')) { if (a.hash === `#${id}`) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
   const descriptions = { info: 'A clear view of your host, workloads, and resources.', containers: 'Manage workloads and inspect their configuration, activity, and access.', images: 'Explore local images, their registries, and the workloads using them.', networks: 'Manage the connections between your workloads.', volumes: 'Keep track of persistent storage and the workloads using it.', registries: 'See where your images come from and what is available locally.', 'ssh-keys': 'Manage public keys authorized to access this host.', settings: 'Connect this host to your management platform.' };
@@ -125,12 +143,40 @@ function containerCard(c) {
   if (!isAgent(c)) actions.append(button('Recreate', () => edit('containers', 'PUT', { ...pluginData(c), operation: 'recreate' })));
   card.append(actions);
   const tabs = node('div', undefined, 'tabs'), pane = node('div', undefined, 'pane');
+  let logController;
+  const stopLogs = () => { if (logController) { logController.abort(); logStreams.delete(logController); logController = undefined; } };
   const show = (...elements) => { pane.replaceChildren(...elements); };
   const tab = (label, action) => {
-    const b = button(label, async () => { for (const other of tabs.querySelectorAll('button')) other.setAttribute('aria-pressed', String(other === b)); await action(); });
+    const b = button(label, async () => { stopLogs(); for (const other of tabs.querySelectorAll('button')) other.setAttribute('aria-pressed', String(other === b)); await action(); });
     b.setAttribute('aria-pressed', 'false'); return b;
   };
-  tabs.append(tab('Configuration', () => show(configuration(c))), tab('Inspect', () => show(details(c))), tab('Logs', async () => show(node('pre', await api(`/api/engine/containers/${c.Id}/logs`)))), tab('Stats', async () => show(details(await api(`/api/engine/containers/${c.Id}/stats`)))));
+  tabs.append(tab('Configuration', () => show(configuration(c))), tab('Inspect', () => show(details(c))), tab('Logs', () => {
+    const pre = node('pre', ''); pre.setAttribute('aria-label', 'Container logs');
+    const status = node('p', 'Connecting to logs…'); status.setAttribute('role', 'status');
+    const controller = new AbortController(); logController = controller; logStreams.add(controller);
+    const logView = node('div', undefined, 'log-view');
+    const toolbar = viewToolbar(logView, () => { stopLogs(); show(); for (const b of tabs.querySelectorAll('button')) b.setAttribute('aria-pressed', 'false'); }, 'logs');
+    const logContent = node('div', undefined, 'log-content'); logContent.append(toolbar, pre);
+    logView.append(status, logContent); show(logView);
+    (async () => {
+      try {
+        const response = await fetch(`/api/engine/containers/${encodeURIComponent(c.Id)}/logs/stream`, { signal: controller.signal });
+        if (!response.ok) { let message; try { message = (await response.json()).message; } catch {} throw Error(message || `HTTP ${response.status}`); }
+        status.textContent = 'Live logs';
+        const reader = response.body.getReader(), decoder = new TextDecoder();
+        while (true) {
+          const { value, done } = await reader.read();
+          const text = decoder.decode(value, { stream: !done });
+          const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 30;
+          pre.textContent = (pre.textContent + text).slice(-1024 * 1024);
+          if (atBottom) pre.scrollTop = pre.scrollHeight;
+          if (done) break;
+        }
+        status.textContent = 'Log stream ended';
+      } catch (e) { if (!controller.signal.aborted) status.textContent = `Log stream failed: ${e.message}`; }
+      finally { logStreams.delete(controller); }
+    })();
+  }), tab('Stats', async () => show(details(await api(`/api/engine/containers/${c.Id}/stats`)))));
   const execBtn = tab('Exec', () => {
     const input = node('input'); input.placeholder = 'echo hello'; input.setAttribute('aria-label', 'Command');
     const pre = node('pre', 'Command output');
@@ -141,25 +187,25 @@ function containerCard(c) {
     const select = node('select'); select.setAttribute('aria-label', 'Shell'); for (const shell of ['/bin/sh','/bin/bash']) { const option = node('option', shell); option.value = shell; select.append(option); }
     const screen = node('div', '', 'terminal-screen'); screen.tabIndex = 0; screen.setAttribute('aria-label', 'Interactive terminal');
     const terminalView = node('div', undefined, 'terminal-view');
-    const fullscreen = button('Fullscreen', async () => { if (document.fullscreenElement === terminalView) await document.exitFullscreen(); else await terminalView.requestFullscreen(); });
-    terminalView.addEventListener('fullscreenchange', () => { fullscreen.textContent = document.fullscreenElement === terminalView ? 'Exit fullscreen' : 'Fullscreen'; });
+    let terminalSocket;
+    const toolbar = viewToolbar(terminalView, () => { terminalSocket?.close(); show(); for (const b of tabs.querySelectorAll('button')) b.setAttribute('aria-pressed', 'false'); }, 'terminal');
     const open = button('Open terminal', async () => {
       const data = await api(`/api/engine/containers/${c.Id}/ws`, 'POST');
       const url = new URL(data.path, location.href); url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; url.searchParams.set('tty', 'true'); url.searchParams.append('command', select.value);
-      const ws = new WebSocket(url); sockets.add(ws); ws.binaryType = 'arraybuffer'; open.disabled = true;
+      const ws = new WebSocket(url); terminalSocket = ws; sockets.add(ws); ws.binaryType = 'arraybuffer'; open.disabled = true;
       screen.replaceChildren();
       const term = new Terminal({ cursorBlink: true, screenReaderMode: true, documentOverride: document, rows: 24, cols: 80, fontSize: 13, theme: { background: '#142b38', foreground: '#d5f1e8' } });
       term.open(screen); screen.onclick = () => term.focus();
       const send = (code, data = new Uint8Array()) => { if (ws.readyState === 1) ws.send(new Uint8Array([code, ...data])); };
-      const resize = () => { const cols = Math.max(20, Math.floor((screen.clientWidth - 24) / 8)); const rows = document.fullscreenElement === terminalView ? Math.max(5, Math.floor((screen.clientHeight - 24) / 16)) : 24; term.resize(cols, rows); const size = new Uint8Array(4); const view = new DataView(size.buffer); view.setUint16(0, rows, true); view.setUint16(2, cols, true); send(50, size); };
+      const resize = () => { const cols = Math.max(20, Math.floor((screen.clientWidth - 24) / 8)); const rows = document.fullscreenElement === terminalView ? Math.max(5, Math.floor((screen.clientHeight - 60) / 16)) : 24; term.resize(cols, rows); const size = new Uint8Array(4); const view = new DataView(size.buffer); view.setUint16(0, rows, true); view.setUint16(2, cols, true); send(50, size); };
       const observer = new ResizeObserver(resize); observer.observe(screen);
       term.onData(data => send(0, new TextEncoder().encode(data)));
       ws.onmessage = e => { const data = new Uint8Array(e.data); if ([1,2,202].includes(data[0])) term.write(data.slice(1)); if (data[0] === 100) { resize(); term.focus(); } };
       ws.onerror = () => error(Error('Terminal connection failed')); ws.onclose = () => { observer.disconnect(); sockets.delete(ws); open.disabled = false; term.writeln('\r\n[Session closed]'); };
 
     });
-    terminalView.append(fullscreen, screen);
-    show(select, open, terminalView, button('Close terminal', () => { for (const ws of sockets) ws.close(); }));
+    terminalView.append(toolbar, screen);
+    show(select, open, terminalView);
   }); termBtn.dataset.tab = 'terminal'; tabs.append(execBtn, termBtn); card.append(tabs, pane); return card;
 }
 function pluginData(c) { return { ContainerID: c.Id, name: c.Name.replace(/^\//, ''), image: { ImageID: c.Image }, hostname: c.Config.Hostname, env: (c.Config.Env || []).map(x => ({ var_name: x.split('=')[0], value: x.slice(x.indexOf('=') + 1) })), labels: Object.entries(c.Config.Labels || {}).map(([key,value]) => ({key,value})), cmd: c.Config.Cmd, cap_add: c.HostConfig.CapAdd, cap_drop: c.HostConfig.CapDrop, restart_policy: c.HostConfig.RestartPolicy?.Name || 'no', memory_limit: c.HostConfig.Memory || 0, cpu_limit: (c.HostConfig.NanoCpus || 0) / 1e9, network_settings: Object.entries(c.NetworkSettings.Networks || {}).map(([name,n]) => ({network:{name,NetworkID:n.NetworkID}})), mounts: (c.Mounts || []).filter(x=>x.Type==='volume').map(x=>({source:x.Destination,volume:{name:x.Name},read_only:!x.RW})), binds: (c.Mounts || []).filter(x=>x.Type==='bind').map(x=>({host_path:x.Source,container_path:x.Destination,read_only:!x.RW})), ports: Object.entries(c.HostConfig.PortBindings || {}).map(([k,v])=>({private_port:k.split('/')[0],type:k.split('/')[1],public_port:Number(v?.[0]?.HostPort||0)})), log_driver:c.HostConfig.LogConfig?.Type, log_driver_options:Object.entries(c.HostConfig.LogConfig?.Config||{}).map(([option_name,value])=>({option_name,value})), sysctls:Object.entries(c.HostConfig.Sysctls||{}).map(([key,value])=>({key,value})), pid_mode:c.HostConfig.PidMode, secOpt:c.HostConfig.SecurityOpt, extra_hosts:c.HostConfig.ExtraHosts, devices:(c.HostConfig.Devices||[]).map(x=>({host_path:x.PathOnHost,container_path:x.PathInContainer})) }; }
@@ -244,7 +290,7 @@ function formatUptime(value) {
   const seconds = Math.floor(value), days = Math.floor(seconds / 86400);
   return `${days ? `${days}d ` : ''}${Math.floor(seconds / 3600) % 24}h ${Math.floor(seconds / 60) % 60}m ${seconds % 60}s`;
 }
-function renderContainers() { const filter = $('#container-search').value.toLowerCase(); $('#containers-list').replaceChildren(...(state.containers || []).filter(c => `${c.Name} ${c.Config.Image}`.toLowerCase().includes(filter)).map(containerCard)); }
+function renderContainers() { for (const controller of logStreams) controller.abort(); logStreams.clear(); const filter = $('#container-search').value.toLowerCase(); $('#containers-list').replaceChildren(...(state.containers || []).filter(c => `${c.Name} ${c.Config.Image}`.toLowerCase().includes(filter)).map(containerCard)); }
 async function refresh() {
   $('main').setAttribute('aria-busy', 'true'); $('#error').hidden = true;
   try {
@@ -400,7 +446,7 @@ $('#ssh-add-form').onsubmit = e => { e.preventDefault(); changeSsh('POST', { pub
 $('#ssh-reload').onclick = () => sshWork(loadSsh);
 $('#container-search').oninput = renderContainers;
 for (const b of document.querySelectorAll('button')) decorateButton(b, b.textContent.trim());
-window.addEventListener('hashchange',navigate); window.addEventListener('beforeunload',()=>{ for(const ws of sockets) ws.close(); }); navigate(); await refresh();
+window.addEventListener('hashchange',navigate); window.addEventListener('beforeunload',()=>{ for(const ws of sockets) ws.close(); for (const controller of logStreams) controller.abort(); }); navigate(); await refresh();
 let browsingVolume = '', browseSequence = 0;
 function openVolumeBrowser(name) {
   browsingVolume = name;

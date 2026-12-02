@@ -218,10 +218,19 @@ main.documentation { margin-left: 0; }
 .volume-storage { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; padding-top: 16px; margin: 16px 0; border-top: 1px solid var(--line); }
 .volume-storage dt, .volume-storage dd { margin: 0; }
 
-.terminal-view:fullscreen { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: #142b38; }
 .terminal-view:fullscreen .terminal-screen { flex: 1; min-height: 0; width: 100%; }
-.terminal-view:fullscreen > button { align-self: flex-end; }
 #volume-browser-dialog { max-height: 90vh; overflow: auto; }
 .volume-browser-path { overflow-wrap: anywhere; font-family: monospace; }
 .volume-browser-entry { display: block; width: 100%; text-align: left; margin: 5px 0; overflow-wrap: anywhere; }
 .volume-browser-error { color: #a32d3c; }
+
+.log-content, .terminal-view { position: relative; }
+.view-toolbar { position: absolute; z-index: 1; top: 8px; right: 8px; display: flex; gap: 6px; }
+.view-toolbar button { display: grid; place-items: center; padding: 7px; }
+.log-content pre { padding-top: 48px; }
+.terminal-view .terminal-screen { padding-top: 48px; }
+.log-view:fullscreen, .terminal-view:fullscreen { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: #142b38; }
+.log-view:fullscreen .log-content { flex: 1; min-height: 0; display: flex; }
+.log-view:fullscreen pre { flex: 1; min-height: 0; max-height: none; margin: 0; }
+.log-view:fullscreen > p { color: #e0f2ff; margin: 0; }
+.terminal-view:fullscreen .view-toolbar { top: 20px; right: 20px; }

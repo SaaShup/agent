@@ -25,6 +25,22 @@ test.describe("container logs viewer", () => {
       const pre = card.locator(".pane pre");
       // timestamps=true is requested, so each line is prefixed with an RFC3339 stamp.
       await expect(pre).toContainText(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+      const logView = card.locator('.log-view');
+      await logView.getByRole('button', { name: 'Fullscreen logs' }).click();
+      await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className)).toBe('log-view');
+      await expect(logView.getByRole('button', { name: 'Exit fullscreen logs' }).locator('svg')).toBeVisible();
+      await logView.getByRole('button', { name: 'Close logs' }).click();
+      await expect(logView).toHaveCount(0);
+      await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
+
+      await card.getByRole('button', { name: 'Terminal', exact: true }).click();
+      const terminalView = card.locator('.terminal-view');
+      await terminalView.getByRole('button', { name: 'Fullscreen terminal' }).click();
+      await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className)).toBe('terminal-view');
+      await expect(terminalView.getByRole('button', { name: 'Close terminal' }).locator('svg')).toBeVisible();
+      await terminalView.getByRole('button', { name: 'Close terminal' }).click();
+      await expect(terminalView).toHaveCount(0);
+      await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
     } finally {
       await removeContainer(request, name);
     }
