@@ -5,7 +5,7 @@ import { containerRecord, createOptions, imageRecord, networkSubnet } from './ma
 import { pruneDocker, pruneOptions } from './prune.js';
 import packageInfo from '../package.json' with { type: 'json' };
 export class Agent {
-  constructor(docker, store, netbox, version = packageInfo.version) { Object.assign(this, { docker, store, netbox, version }); this.jobs = new Set(); this.pruneBlockers = new Set(); this.chains = new Map(); this.stopped = false; this.activeOperations = 0; this.volumeManager = new Volumes(docker, store); }
+  constructor(docker, store, netbox, version = packageInfo.version, hostInfo = { hostType: 'unknown', hostVendor: null, productName: null }) { Object.assign(this, { docker, store, netbox, version, hostInfo }); this.jobs = new Set(); this.pruneBlockers = new Set(); this.chains = new Map(); this.stopped = false; this.activeOperations = 0; this.volumeManager = new Volumes(docker, store); }
   log(error) { console.error(JSON.stringify({ name: 'agent', level: 'error', version: this.version, msg: error.message })); }
   enqueue(key, work, { blocksPrune = true } = {}) {
     const job = (this.chains.get(key) || Promise.resolve()).then(work).catch(error => this.log(error)).finally(() => { this.jobs.delete(job); this.pruneBlockers.delete(job); if (this.chains.get(key) === job) this.chains.delete(key); });
@@ -45,8 +45,8 @@ export class Agent {
     try { return await work; } finally { this.pruning = false; this.jobs.delete(work); }
   }
   async info() {
-    const output = { message: 'netbox-saashup-agent', configured: this.store.config.netbox_token ? 'ok' : 'nok', version: this.version, flows: this.store.config.flows, containerId: process.env.HOSTNAME, sshKeysEnabled: Boolean(process.env.SSH_AUTHORIZED_KEYS_FILE), uptime: { system: systemUptime(), agent: process.uptime() } };
-    try { output.docker = await this.docker.version(); output.dockerInfo = await this.docker.info(); output.config = this.store.config; } catch { output.docker = 'error'; output.configured = 'socket error'; }
+    const output = { message: 'netbox-saashup-agent', configured: this.store.config.netbox_token ? 'ok' : 'nok', version: this.version, ...this.hostInfo, containerId: process.env.HOSTNAME, sshKeysEnabled: Boolean(process.env.SSH_AUTHORIZED_KEYS_FILE), uptime: { system: systemUptime(), agent: process.uptime() } };
+    try { output.docker = await this.docker.version(); output.dockerInfo = await this.docker.info(); const { flows, ...config } = this.store.config; output.config = config; } catch { output.docker = 'error'; output.configured = 'socket error'; }
     output.volumeQuotas = await this.volumeManager.capabilities();
     return output;
   }

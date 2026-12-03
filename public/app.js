@@ -298,7 +298,9 @@ async function refresh() {
     state.volumeQuotasAvailable = info.volumeQuotas?.available === true;
     state.volumeCapacity = info.volumeQuotas?.capacity;
     $('#info-list').replaceChildren();
-    for (const [label,value] of Object.entries({ 'Agent Version': info.version, 'Volume quotas': info.volumeQuotas?.available ? 'Available — ext4 project quotas' : 'Unavailable', 'Engine API': info.docker.ApiVersion, 'Engine Version': info.docker.Version, 'Host': info.dockerInfo?.Name, 'System uptime': formatUptime(info.uptime?.system), 'Agent uptime': formatUptime(info.uptime?.agent), 'Operating system': info.dockerInfo?.OperatingSystem, 'Architecture': info.docker.Arch, 'Management URL': info.config?.netbox_url || 'Not connected' })) $('#info-list').append(node('dt',label),node('dd',value || '—'));
+    $('#host-cpus').textContent = `CPUs: ${Number.isFinite(info.dockerInfo?.NCPU) && info.dockerInfo.NCPU > 0 ? info.dockerInfo.NCPU : '—'}`;
+    $('#host-memory').textContent = `Memory: ${Number.isFinite(info.dockerInfo?.MemTotal) && info.dockerInfo.MemTotal > 0 ? storageSize(info.dockerInfo.MemTotal) : '—'}`;
+    for (const [label,value] of Object.entries({ 'Agent Version': info.version, 'Volume quotas': info.volumeQuotas?.available ? 'Available — ext4 project quotas' : 'Unavailable', 'Engine API': info.docker?.ApiVersion, 'Engine Version': info.docker?.Version, 'Host': info.dockerInfo?.Name, 'Host type': info.hostType || 'unknown', 'Product name': info.productName, 'System uptime': formatUptime(info.uptime?.system), 'Agent uptime': formatUptime(info.uptime?.agent), 'Operating system': info.dockerInfo?.OperatingSystem, 'Architecture': info.docker?.Arch, 'Management URL': info.config?.netbox_url || 'Not connected' })) $('#info-list').append(node('dt',label),node('dd',value || '—'));
     state.agentContainerId = info.containerId;
     state.sshKeysEnabled = info.sshKeysEnabled;
     $('#ssh-reload').hidden = !state.sshKeysEnabled;
