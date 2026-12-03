@@ -749,12 +749,20 @@ test('volume webhooks wait for agent quota operations and synchronize kernel lim
  assert.equal((await api('/api/engine/volumes','DELETE',{data:{name:'data'}})).status,202);
 });
 
-test('GET /info returns the agent version from package.json', async t => {
- const { api } = await setup(t);
+test('GET /info returns the agent version without legacy flows fields', async t => {
+ const { api, store, agent } = await setup(t);
+ agent.hostInfo = { hostType: 'physical', hostVendor: 'HP', productName: 'ProLiant' };
  const response = await api('/info');
  assert.equal(response.status, 200);
  const info = await response.json();
  assert.equal(info.version, packageInfo.version);
+ assert.equal(info.hostType, 'physical');
+ assert.equal(info.hostVendor, 'HP');
+ assert.equal(info.productName, 'ProLiant');
+ assert.equal(Object.hasOwn(info, 'flows'), false);
+ assert.equal(Object.hasOwn(info.config, 'flows'), false);
+ assert.equal(info.config.id, store.config.id);
+ assert.equal(store.config.flows, '0');
 });
 
 test('overview info reports quota availability and preserves other host information on probe failure',async t=>{
