@@ -3,7 +3,7 @@ import { lstat, readdir, open, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export async function browseFiles(root, requested = '') {
+async function resolveTarget(root, requested) {
   root = await realpath(root);
   if (requested.startsWith('/') || requested.includes('\0') || requested.split('/').some(part => part === '..' || part === '.')) throw Error('Invalid path');
   let target = root;
@@ -13,11 +13,24 @@ export async function browseFiles(root, requested = '') {
   }
   const resolved = await realpath(target);
   if (resolved !== root && !resolved.startsWith(root + '/')) throw Error('Path is outside the volume');
+  return { root, target };
+}
+
+export async function browseFiles(root, requested = '') {
+  const { target } = await resolveTarget(root, requested);
   const info = await lstat(target);
   if (info.isDirectory()) {
     const all = await readdir(target, { withFileTypes: true });
     all.sort((a, b) => a.name.localeCompare(b.name));
-    return { type: 'directory', entries: all.slice(0, 1000).map(entry => ({ name: entry.name, type: entry.isSymbolicLink() ? 'symlink' : entry.isDirectory() ? 'directory' : entry.isFile() ? 'file' : 'other' })), truncated: all.length > 1000 };
+    const entries = await Promise.all(all.slice(0, 1000).map(async entry => {
+      const type = entry.isSymbolicLink() ? 'symlink' : entry.isDirectory() ? 'directory' : entry.isFile() ? 'file' : 'other';
+      if (type !== 'file') return { name: entry.name, type };
+      try {
+        const stat = await lstat(path.join(target, entry.name));
+        return { name: entry.name, type, size: stat.size };
+      } catch { return { name: entry.name, type }; }
+    }));
+    return { type: 'directory', entries, truncated: all.length > 1000 };
   } else if (info.isFile()) {
     if (info.size > 1024 * 1024) throw Error('File exceeds the 1 MiB preview limit');
     const file = await open(target, 'r');
@@ -37,6 +50,21 @@ export async function runBrowser(root, requested) {
   catch (error) { console.log(JSON.stringify({ error: error.code === 'ENOENT' ? 'File or directory not found' : error.message })); process.exitCode = 1; }
 }
 
+export async function runDownload(root, requested) {
+  try {
+    const { target } = await resolveTarget(root, requested || '');
+    const info = await lstat(target);
+    if (!info.isFile()) throw Error('Only regular files can be downloaded');
+    const file = await open(target, 'r');
+    try { for await (const chunk of file.createReadStream()) process.stdout.write(chunk); }
+    finally { await file.close(); }
+  } catch (error) {
+    console.log(JSON.stringify({ error: error.code === 'ENOENT' ? 'File or directory not found' : error.message }));
+    process.exitCode = 1;
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await runBrowser('/source', process.argv[2]);
+  if (process.argv[3] === '--download') await runDownload('/source', process.argv[2]);
+  else await runBrowser('/source', process.argv[2]);
 }

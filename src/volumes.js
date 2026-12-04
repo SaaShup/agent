@@ -233,6 +233,26 @@ export class Volumes {
       return result;
     } finally { await helper.remove({ force: true, v: true }).catch(() => {}); }
   }
+  async downloadFile(name, requested = '') {
+    const input = volumeInput({ name });
+    if (typeof requested !== 'string' || !requested || requested.length > 4096 || requested.startsWith('/') || requested.includes('\0') || requested.split('/').some(part => part === '..' || part === '.')) throw invalid('Invalid volume path', 400);
+    if (!((await this.docker.listVolumes()).Volumes || []).some(volume => volume.Name === input.name)) throw invalid('Volume not found', 404);
+    const helper = await this.helper(input.name, '/source', true);
+    try {
+      const exec = await helper.exec({ Cmd: ['node', '/app/src/volume-browser.js', requested, '--download'], AttachStdout: true, AttachStderr: true, Tty: false });
+      const stream = await exec.start({ Detach: false, Tty: false });
+      const chunks = []; let size = 0;
+      const limit = 1024 * 1024 * 1024;
+      for await (const chunk of stream) { size += chunk.length; if (size > limit) { stream.destroy(); throw invalid('File is too large to download (limit 1 GiB)', 413); } chunks.push(chunk); }
+      const output = demux(Buffer.concat(chunks));
+      if ((await exec.inspect()).ExitCode !== 0) {
+        let message = 'Unable to read volume contents';
+        try { message = JSON.parse(output.toString('utf8')).error || message; } catch { /* non-JSON stderr noise; keep the default message */ }
+        throw invalid(message, 400);
+      }
+      return { content: output, filename: path.posix.basename(requested) };
+    } finally { await helper.remove({ force: true, v: true }).catch(() => {}); }
+  }
   async backup(name) {
     const input = volumeInput({ name });
     const volumes = ((await this.docker.listVolumes()).Volumes || []);

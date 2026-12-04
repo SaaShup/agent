@@ -2404,6 +2404,48 @@
         }
       }
     },
+    "/api/volumes/{name}/file": {
+      "get": {
+        "tags": [
+          "agent volumes"
+        ],
+        "summary": "Download a file from a volume read-only",
+        "description": "Streams a single regular file's raw bytes (up to 1 GiB). Symbolic links cannot be opened.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "description": "Relative path of the file inside the volume.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file's raw contents, with a Content-Disposition attachment header"
+          },
+          "400": {
+            "description": "Invalid path or not a regular file"
+          },
+          "404": {
+            "description": "Volume not found"
+          },
+          "413": {
+            "description": "File is too large to download (limit 1 GiB)"
+          }
+        }
+      }
+    },
     "/api/engine/containers/{containerId}/logs/stream": {
       "get": {
         "summary": "Stream container logs",

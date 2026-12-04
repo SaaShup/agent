@@ -47,6 +47,7 @@ const buttonStyles = {
   stats: ['M5 20V10M12 20V4M19 20v-7', 'neutral'],
   exec: ['M4 6l6 6-6 6M13 18h7', 'neutral'], terminal: ['M4 6l6 6-6 6M13 18h7', 'neutral'],
   create: ['M12 4v16M4 12h16', 'positive'], pull: ['M12 3v12M7 10l5 5 5-5M4 17v4h16v-4', 'accent'],
+  download: ['M12 3v12M7 10l5 5 5-5M4 17v4h16v-4', 'accent'],
   save: ['M5 3h12l4 4v14H3V3h2M7 3v6h10V3M7 21v-8h10v8', 'positive'],
   disconnect: ['M8 3v5M16 3v5M5 8h14v3a7 7 0 0 1-14 0V8M12 18v3', 'danger'],
   discover: ['M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14M15 15l6 6', 'accent'],
@@ -447,32 +448,52 @@ $('#ssh-reload').onclick = () => sshWork(loadSsh);
 $('#container-search').oninput = renderContainers;
 for (const b of document.querySelectorAll('button')) decorateButton(b, b.textContent.trim());
 window.addEventListener('hashchange',navigate); window.addEventListener('beforeunload',()=>{ for(const ws of sockets) ws.close(); for (const controller of logStreams) controller.abort(); }); navigate(); await refresh();
-let browsingVolume = '', browseSequence = 0;
+let browsingVolume = '', browseSequence = 0, currentFilePath = '';
 function openVolumeBrowser(name) {
   browsingVolume = name;
   $('#volume-browser-title').textContent = `Files in ${name}`;
   $('#volume-browser-dialog').showModal();
   return browseVolume('');
 }
+async function downloadVolumeFile(path) {
+  try {
+    const res = await fetch(`/api/volumes/${encodeURIComponent(browsingVolume)}/file?path=${encodeURIComponent(path)}`);
+    if (!res.ok) { let msg; try { msg = (await res.json()).message; } catch {} throw Error(msg || `HTTP ${res.status}`); }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const link = node('a'); link.href = url; link.download = path.split('/').pop();
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (e) { error(e); }
+}
 async function browseVolume(path) {
-  const sequence = ++browseSequence, list = $('#volume-browser-list'), content = $('#volume-browser-content');
+  const sequence = ++browseSequence, list = $('#volume-browser-list'), content = $('#volume-browser-content'), download = $('#volume-browser-download-current');
   $('#volume-browser-path').textContent = '/' + path;
-  list.replaceChildren(node('p', 'Loading…')); content.hidden = true;
+  list.replaceChildren(node('p', 'Loading…')); content.hidden = true; download.hidden = true;
   try {
     const data = await api(`/api/volumes/${encodeURIComponent(browsingVolume)}/browse?path=${encodeURIComponent(path)}`);
     if (sequence !== browseSequence) return;
     list.replaceChildren();
     if (path) list.append(button('← Parent folder', () => browseVolume(path.split('/').slice(0, -1).join('/'))));
-    if (data.type === 'file') { content.textContent = data.content; content.hidden = false; return; }
+    if (data.type === 'file') { content.textContent = data.content; content.hidden = false; currentFilePath = path; download.hidden = false; return; }
     if (!data.entries.length) list.append(node('p', 'This folder is empty.'));
     for (const entry of data.entries) {
       const child = path ? `${path}/${entry.name}` : entry.name;
-      if (entry.type === 'directory' || entry.type === 'file') list.append(button(`${entry.type === 'directory' ? '📁' : '📄'} ${entry.name}`, () => browseVolume(child), 'volume-browser-entry'));
-      else list.append(node('p', `${entry.name} (${entry.type}; cannot be opened)`, 'meta'));
+      if (entry.type === 'directory' || entry.type === 'file') {
+        const row = node('div', undefined, 'volume-browser-row');
+        row.append(button(`${entry.type === 'directory' ? '📁' : '📄'} ${entry.name}`, () => browseVolume(child), 'volume-browser-entry'));
+        if (entry.type === 'file') row.append(button('Download', () => downloadVolumeFile(child), 'volume-browser-download'));
+        list.append(row);
+      } else list.append(node('p', `${entry.name} (${entry.type}; cannot be opened)`, 'meta'));
     }
     if (data.truncated) list.append(node('p', 'Showing the first 1,000 entries.', 'meta'));
-  } catch (e) { if (sequence === browseSequence) list.replaceChildren(node('p', e.message, 'volume-browser-error')); }
+  } catch (e) {
+    if (sequence !== browseSequence) return;
+    list.replaceChildren(node('p', e.message, 'volume-browser-error'));
+    if (path) list.append(button('Download instead', () => downloadVolumeFile(path)));
+  }
 }
+$('#volume-browser-download-current').onclick = () => downloadVolumeFile(currentFilePath);
 $('#close-volume-browser').onclick = () => { browseSequence++; $('#volume-browser-dialog').close(); };
 function openVolumeRestore(name) {
   $('#volume-restore-name').value = name;
