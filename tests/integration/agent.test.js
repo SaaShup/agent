@@ -155,6 +155,12 @@ test('volume discovery stamps NetBox records as already created', async t => {
  await agent.sync('volumes');
  assert.ok(callbacks.some(x => x.method === 'POST' && x.url === '/api/plugins/docker/volumes/' && x.body.name === 'vv' && x.body.state === 'created'));
 });
+test('volume sync falls back to Docker disk usage when no quota usage is tracked', async t => {
+ const { agent, callbacks } = await setup(t);
+ agent.volumeManager.list = async () => ({ Volumes: [{ Name: 'vv', Driver: 'local', UsageData: { Size: 2048 } }] });
+ await agent.sync('volumes');
+ assert.ok(callbacks.some(x => x.body?.name === 'vv' && x.body.usage_bytes === 2048));
+});
 test('network discovery maps the Docker null driver to the legacy None callback value', async t => {
  const { api, agent, docker, callbacks } = await setup(t);
  docker.listNetworks = async () => [
@@ -795,6 +801,33 @@ test('volume browser route requires authentication and forwards relative paths',
  assert.deepEqual(await response.json(), { type: 'directory', entries: [] });
  assert.deepEqual(args, ['data', 'folder/sub']);
  assert.equal((await api('/api/volumes/data/browse', 'POST')).status, 405);
+});
+
+test('volume file download route requires authentication, streams content with the right MIME type, and forwards the path', async t => {
+ const { api, agent, base } = await setup(t);
+ let args;
+ agent.volumeManager.downloadFile = async (...input) => { args = input; return { content: Buffer.from('hello volume'), filename: 'notes.txt' }; };
+ assert.equal((await fetch(base + '/api/volumes/data/file?path=folder%2Fnotes.txt')).status, 401);
+ const response = await api('/api/volumes/data/file?path=folder%2Fnotes.txt');
+ assert.equal(response.status, 200);
+ assert.equal(response.headers.get('content-type'), 'text/plain');
+ assert.equal(response.headers.get('content-disposition'), 'attachment; filename="notes.txt"');
+ assert.equal(await response.text(), 'hello volume');
+ assert.deepEqual(args, ['data', 'folder/notes.txt']);
+ assert.equal((await api('/api/volumes/data/file', 'POST')).status, 405);
+ agent.volumeManager.downloadFile = async () => ({ content: Buffer.from('x'), filename: 'weird.unknownext' });
+ assert.equal((await api('/api/volumes/data/file?path=weird.unknownext')).headers.get('content-type'), 'application/octet-stream');
+ agent.volumeManager.downloadFile = async () => ({ content: Buffer.from('x'), filename: 'no-extension' });
+ assert.equal((await api('/api/volumes/data/file?path=no-extension')).headers.get('content-type'), 'application/octet-stream');
+ agent.volumeManager.downloadFile = async () => ({ content: Buffer.from('x'), filename: '' });
+ assert.equal((await api('/api/volumes/data/file?path=x')).headers.get('content-type'), 'application/octet-stream');
+ agent.volumeManager.downloadFile = async () => ({ content: Buffer.from('x'), filename: 'evil"\r\nX-Injected: 1.txt' });
+ const sanitized = await api('/api/volumes/data/file?path=evil');
+ assert.equal(sanitized.status, 200);
+ assert.equal(sanitized.headers.get('content-disposition'), 'attachment; filename="evilX-Injected: 1.txt"');
+ assert.equal(sanitized.headers.get('x-injected'), null);
+ agent.volumeManager.downloadFile = async () => { throw Object.assign(Error('File is too large to download (limit 1 GiB)'), { statusCode: 413 }); };
+ assert.equal((await api('/api/volumes/data/file?path=big')).status, 413);
 });
 
 test('backup downloads require Basic authentication and expire on access', async t => {

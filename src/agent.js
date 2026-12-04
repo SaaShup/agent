@@ -14,6 +14,7 @@ export class Agent {
   }
   async volumes() { return this.volumeManager.list(); }
   async volumeBrowse(name, path) { return this.volumeManager.browse(name, path); }
+  async volumeDownloadFile(name, path) { return this.volumeManager.downloadFile(name, path); }
   async volumeBackup(name) { return this.volumeManager.backup(name); }
   async volumeRestore(name, sourceUrl, username, password) { return this.volumeManager.restore(name, sourceUrl, username, password); }
   async volumeBackupMetadata(id) { return this.volumeManager.downloadBackup(id); }
@@ -98,7 +99,16 @@ export class Agent {
       await this.netbox.resource('PATCH', 'hosts', [{ id: Number(host || 0), docker_api_version: version.ApiVersion, agent_version: `${this.version}-${this.store.config.flows}`, state: 'running', operation: 'none' }]);
     } else if (type === 'containers') { for (const c of await this.containers()) await this.netbox.resource('POST', type, containerRecord(c, host)); }
     else if (type === 'networks') { for (const n of await this.docker.listNetworks()) await this.netbox.resource('POST', type, { host, name: n.Name, driver: n.Driver === 'null' ? 'None' : n.Driver ?? 'None', NetworkID: n.Id, subnet: n.IPAM?.Config?.[0]?.Subnet ?? null, state: 'created' }); }
-    else if (type === 'volumes') { for (const v of (await this.volumes()).Volumes) await this.netbox.resource('POST', type, { host, name: v.Name, driver: v.Driver, state: 'created', ...(v.max_size !== undefined ? { max_size: v.max_size } : {}) }); }
+    else if (type === 'volumes') {
+      for (const v of (await this.volumes()).Volumes) {
+        const usage = v.usage_bytes ?? v.UsageData?.Size;
+        await this.netbox.resource('POST', type, {
+          host, name: v.Name, driver: v.Driver, state: 'created',
+          ...(v.max_size !== undefined ? { max_size: v.max_size } : {}),
+          ...(typeof usage === 'number' && usage >= 0 ? { usage_bytes: usage } : {}),
+        });
+      }
+    }
     else if (type === 'images') { await this.registries(); for (const i of await this.docker.listImages({ digests: true })) await this.netbox.resource('POST', type, imageRecord(i, host, this.store.registries)); }
   }
   async callback(c, d) {
