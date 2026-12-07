@@ -1,7 +1,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { randomBytes, X509Certificate } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat, unlink } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { Transform, pipeline } from 'node:stream';
 import { authenticated, sameOrigin } from './auth.js';
@@ -13,6 +13,8 @@ import { hostSshKeys } from './host-ssh.js';
 import { AccessControl } from './access-control.js';
 const assets = { '/theme.js': ['theme.js', 'text/javascript'], '/saashup-logo.svg': ['saashup-logo.svg', 'image/svg+xml'], '/vendor/swagger-ui-bundle.js': ['../node_modules/swagger-ui-dist/swagger-ui-bundle.js', 'text/javascript'], '/vendor/swagger-ui.css': ['../node_modules/swagger-ui-dist/swagger-ui.css', 'text/css'], '/doc.css': ['doc.css', 'text/css'], '/vendor/xterm.js': ['../node_modules/@xterm/xterm/lib/xterm.mjs', 'text/javascript'], '/vendor/xterm.css': ['../node_modules/@xterm/xterm/css/xterm.css', 'text/css'], '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/doc': ['doc.html', 'text/html'], '/doc.js': ['doc.js', 'text/javascript'], '/openapi': ['openapi.yml', 'application/yaml'], '/openapi.yml': ['openapi.yml', 'application/yaml'], '/openapi.json': ['openapi.json', 'application/json'] };
 function send(res, status, body, type = 'application/json') { if (res.destroyed || res.writableEnded) return; res.writeHead(status, { 'Content-Type': `${type}; charset=utf-8` }); res.end(type === 'application/json' && !Buffer.isBuffer(body) ? JSON.stringify(body) : body); }
+const MIME_TYPES = { '.txt': 'text/plain', '.json': 'application/json', '.html': 'text/html', '.htm': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.csv': 'text/csv', '.xml': 'application/xml', '.pdf': 'application/pdf', '.zip': 'application/zip', '.gz': 'application/gzip', '.tar': 'application/x-tar', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.webm': 'video/webm', '.yml': 'application/yaml', '.yaml': 'application/yaml' };
+function mimeType(filename) { const ext = /\.[^./\\]+$/.exec(filename || '')?.[0].toLowerCase(); return (ext && MIME_TYPES[ext]) || 'application/octet-stream'; }
 // Lets peers on the agent's own Docker networks (e.g. a monitoring stack scraping metrics) keep access across a disconnect/re-register cycle, which otherwise wipes the ACL down to just the manager IP.
 async function attachedSubnets(docker) {
   if (!process.env.HOSTNAME) return [];
@@ -187,6 +189,17 @@ export function createServer(agent, tlsOptions) {
       if (volumeBrowse) {
         if (req.method !== 'GET') { res.setHeader('Allow', 'GET'); return send(res, 405, { message: 'Volume browsing requires GET' }); }
         return send(res, 200, await agent.volumeBrowse(decodeURIComponent(volumeBrowse[1]), url.searchParams.get('path') || ''));
+      }
+      const volumeFile = route.match(/^\/api\/volumes\/([^/]+)\/file$/);
+      if (volumeFile) {
+        if (req.method !== 'GET') { res.setHeader('Allow', 'GET'); return send(res, 405, { message: 'File download requires GET' }); }
+        const { filePath, filename } = await agent.volumeDownloadFile(decodeURIComponent(volumeFile[1]), url.searchParams.get('path') || '');
+        try {
+          const { size } = await stat(filePath);
+          res.writeHead(200, { 'Content-Type': mimeType(filename), 'Content-Length': size, 'Content-Disposition': `attachment; filename="${filename.replace(/["\r\n]/g, '')}"`, 'Cache-Control': 'no-store' });
+          await new Promise((resolve, reject) => { const stream = createReadStream(filePath); stream.on('error', reject); stream.on('end', resolve); stream.pipe(res); });
+        } finally { await unlink(filePath).catch(() => {}); }
+        return;
       }
       const backupDownload = route.match(/^\/api\/volumes\/backups\/([^/]+)\/download$/);
       if (backupDownload) {

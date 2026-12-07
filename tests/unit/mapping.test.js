@@ -92,7 +92,28 @@ test('image mapping handles registry ports, digests and untagged images',()=>{
 });
 test('disk usage aggregates null arrays and all size fields',()=>{assert.deepEqual(usage({Images:[{Size:5,SharedSize:2,VirtualSize:7}],Containers:[{SizeRootFs:3}],Volumes:[{UsageData:{Size:4}}],BuildCache:[{Size:8}],LayersSize:9}),{layers_size:9,images:{size:5,shared_size:2,virtual_size:7},containers:{size_rootfs:3},volumes:4,build_cache:8});assert.equal(usage({}).images.size,0);});
 test('Docker stream demultiplexing preserves plain TTY and decodes every frame',()=>{const data=Buffer.from('hello');const h=Buffer.alloc(8);h[0]=1;h.writeUInt32BE(data.length,4);assert.equal(demux(Buffer.concat([h,data,h,data])).toString(),'hellohello');assert.equal(demux(data).toString(),'hello');});
-test('Prometheus escapes labels and exposes all five metric families on daemon failure',async()=>{const a={docker:{listContainers:async()=>[{State:'running',Names:['/a"\\\nb'],Status:'Up'}]},netbox:{errors:4}};const result=await metrics(a);assert.match(result,/name="\/a\\"\\\\\\nb"/);assert.equal((result.match(/# TYPE /g)||[]).length,5);a.docker.listContainers=async()=>{throw Error('offline')};assert.match(await metrics(a),/socket="\/var\/run\/docker.socket"} 0/);});
+test('Prometheus escapes labels and exposes all seven metric families on daemon failure',async()=>{const a={docker:{listContainers:async()=>[{State:'running',Names:['/a"\\\nb'],Status:'Up'}]},volumeManager:{list:async()=>({Volumes:[]})},netbox:{errors:4}};const result=await metrics(a);assert.match(result,/name="\/a\\"\\\\\\nb"/);assert.equal((result.match(/# TYPE /g)||[]).length,7);a.docker.listContainers=async()=>{throw Error('offline')};assert.match(await metrics(a),/socket="\/var\/run\/docker.socket"} 0/);});
+test('Prometheus volume metrics report usage from either source, skip invalid values, and tolerate a volume manager failure',async()=>{
+ const a={docker:{listContainers:async()=>[]},volumeManager:{list:async()=>({Volumes:[
+  {Name:'quota-managed',usage_bytes:1024,max_size:10},
+  {Name:'plain',UsageData:{Size:2048}},
+  {Name:'unknown-usage'},
+  {Name:'negative',usage_bytes:-1},
+ ]})},netbox:{errors:0}};
+ const result=await metrics(a);
+ assert.match(result,/agent_volume_usage_bytes{name="quota-managed"} 1024/);
+ assert.match(result,/agent_volume_limit_bytes{name="quota-managed"} 10485760/);
+ assert.match(result,/agent_volume_usage_bytes{name="plain"} 2048/);
+ assert.ok(!result.includes('name="unknown-usage"'));
+ assert.ok(!result.includes('name="negative"'));
+ assert.ok(!result.includes('agent_volume_limit_bytes{name="plain"'));
+ a.volumeManager.list=async()=>({});
+ assert.ok(!(await metrics(a)).includes('agent_volume_usage_bytes{name='));
+ a.volumeManager.list=async()=>{throw Error('docker unreachable')};
+ const degraded=await metrics(a);
+ assert.ok(!degraded.includes('agent_volume_usage_bytes{name='));
+ assert.match(degraded,/# HELP agent_volume_usage_bytes/);
+});
 
 
 test('Prometheus status labels remain identical as containers age and retain health changes',async()=>{

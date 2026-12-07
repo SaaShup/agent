@@ -12,6 +12,7 @@ mock.module('node:fs/promises', { namedExports: {
   unlink: async filename => { if (failUnlink) throw Error('unlink failed'); return fs.unlink(filename); },
 } });
 const { Volumes } = await import('../../src/volumes.js');
+function frame(streamType, data) { const header = Buffer.alloc(8); header[0] = streamType; header.writeUInt32BE(data.length, 4); return Buffer.concat([header, data]); }
 const directory = await fs.mkdtemp(path.join(tmpdir(), 'transfer-errors-'));
 try {
   const manager = new Volumes({ listVolumes: async () => ({ Volumes: [{ Name: 'data' }] }), listContainers: async () => [] }, {});
@@ -31,4 +32,23 @@ try {
   assert.deepEqual(await manager.restore('data', 'http://example.test'), { name: 'data', restored: true });
   manager.docker.listVolumes = async () => ({});
   await assert.rejects(manager.restore('data', 'http://example.test'), { statusCode: 404 });
+  manager.docker.listVolumes = async () => ({ Volumes: [{ Name: 'data' }] });
+  failUnlink = true;
+  manager.helper = async () => ({
+    exec: async () => ({
+      start: async () => Readable.from((async function* () { throw Error('stream broke'); })()),
+      inspect: async () => ({ ExitCode: 0 }),
+    }),
+    remove: async () => {},
+  });
+  await assert.rejects(manager.downloadFile('data', 'file'), /stream broke/);
+  manager.helper = async () => ({
+    exec: async () => ({
+      start: async () => Readable.from([frame(2, Buffer.from(JSON.stringify({ error: 'denied' })))]),
+      inspect: async () => ({ ExitCode: 1 }),
+    }),
+    remove: async () => {},
+  });
+  await assert.rejects(manager.downloadFile('data', 'file'), /denied/);
+  failUnlink = false;
 } finally { await fs.rm(directory, { recursive: true, force: true }); }

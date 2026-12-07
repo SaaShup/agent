@@ -81,9 +81,10 @@ test('sparse Docker inspections retain defaults, exposed ports and empty environ
 
 test('metrics distinguish exited/stopped states and tolerate missing container names', async () => {
   const output = await metrics({ docker: { listContainers: async () => [
-    { State: 'exited', Names: ['/exited'] }, { State: 'stopped', Names: [] },
+    { State: 'exited', Names: ['/exited'] }, { State: 'exited', Names: ['/crashed'], Status: 'Exited (137) 5 minutes ago' }, { State: 'stopped', Names: [] },
   ] }, netbox: { errors: 2 } });
-  assert.match(output, /container_exited\{name="\/exited", state="exited"\} 1/);
+  assert.match(output, /container_exited\{name="\/exited", state="exited", status="exited"\} 1/);
+  assert.match(output, /container_exited\{name="\/crashed", state="exited", status="Exited \(137\)"\} 1/);
   assert.match(output, /container_stopped\{name="", state="stopped", status="stopped"\} 1/);
 });
 

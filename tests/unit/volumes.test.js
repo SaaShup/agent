@@ -28,6 +28,21 @@ function setup(t, options = {}) {
   return { manager, docker, store, tools, calls, volumes, setUsage: value => {usage = value;} };
 }
 
+test('download limit defaults to 5 GiB, honors VOLUME_DOWNLOAD_LIMIT_GIB, and falls back on invalid values', () => {
+  const docker = {}, store = {};
+  assert.equal(new Volumes(docker, store).downloadLimit, 5 * 1024 * 1024 * 1024);
+  const original = process.env.VOLUME_DOWNLOAD_LIMIT_GIB;
+  try {
+    process.env.VOLUME_DOWNLOAD_LIMIT_GIB = '10';
+    assert.equal(new Volumes(docker, store).downloadLimit, 10 * 1024 * 1024 * 1024);
+    process.env.VOLUME_DOWNLOAD_LIMIT_GIB = 'not-a-number';
+    assert.equal(new Volumes(docker, store).downloadLimit, 5 * 1024 * 1024 * 1024);
+  } finally {
+    if (original === undefined) delete process.env.VOLUME_DOWNLOAD_LIMIT_GIB; else process.env.VOLUME_DOWNLOAD_LIMIT_GIB = original;
+  }
+  assert.equal(new Volumes(docker, store, { downloadLimit: 42 }).downloadLimit, 42);
+});
+
 test('volume validation rejects unsafe data and supports integral MiB limits', () => {
   for (const data of [null, {}, {name:'ok',max_size:null}, {name:'../escape'}, {name:'a'}, {name:'ok',max_size:-1}, {name:'ok',max_size:'1024'}, {name:'ok',max_size:0.5}, {name:'ok',max_size:Number.MAX_SAFE_INTEGER}, {name:'ok',driver:'tmpfs'}]) assert.throws(()=>volumeInput(data), {statusCode:400});
   assert.throws(()=>volumeInput(), {statusCode:400});

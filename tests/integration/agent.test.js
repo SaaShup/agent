@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { once } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, readFile, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import Docker from 'dockerode';
 import { WebSocket } from 'ws';
 import { Store } from '../../src/config.js';
@@ -14,6 +15,16 @@ import { Agent } from '../../src/agent.js';
 import packageInfo from '../../package.json' with { type: 'json' };
 import { createServer } from '../../src/server.js';
 const auth='Basic '+Buffer.from('admin:saashup').toString('base64');
+// The server unlinks a downloaded file's temp copy only after the response
+// stream finishes flushing, which can land a tick or two after the client
+// has finished reading it; poll briefly instead of asserting immediately.
+async function waitForRemoval(filePath) {
+ for (let attempt = 0; attempt < 50; attempt++) {
+   try { await readFile(filePath); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
+   await new Promise(resolve => setTimeout(resolve, 10));
+ }
+ throw new Error(`${filePath} was not removed`);
+}
 const fixture={Id:'abc',Name:'/demo',Image:'sha256:image',Config:{Image:'nginx:alpine',Env:['X=1']},State:{Status:'created',ExitCode:0},HostConfig:{RestartPolicy:{Name:'no'},LogConfig:{Type:'json-file',Config:{}}},NetworkSettings:{Networks:{bridge:{}}},Mounts:[]};
 async function setup(t, deleteStatus = 200) {
  const dir=await mkdtemp(path.join(tmpdir(),'nda-integration-'));const calls=[],callbacks=[];let events;
@@ -154,6 +165,12 @@ test('volume discovery stamps NetBox records as already created', async t => {
  docker.listVolumes = async () => ({ Volumes: [{ Name: 'vv', Driver: 'local' }] });
  await agent.sync('volumes');
  assert.ok(callbacks.some(x => x.method === 'POST' && x.url === '/api/plugins/docker/volumes/' && x.body.name === 'vv' && x.body.state === 'created'));
+});
+test('volume sync falls back to Docker disk usage when no quota usage is tracked', async t => {
+ const { agent, callbacks } = await setup(t);
+ agent.volumeManager.list = async () => ({ Volumes: [{ Name: 'vv', Driver: 'local', UsageData: { Size: 2048 } }] });
+ await agent.sync('volumes');
+ assert.ok(callbacks.some(x => x.body?.name === 'vv' && x.body.usage_bytes === 2048));
 });
 test('network discovery maps the Docker null driver to the legacy None callback value', async t => {
  const { api, agent, docker, callbacks } = await setup(t);
@@ -795,6 +812,47 @@ test('volume browser route requires authentication and forwards relative paths',
  assert.deepEqual(await response.json(), { type: 'directory', entries: [] });
  assert.deepEqual(args, ['data', 'folder/sub']);
  assert.equal((await api('/api/volumes/data/browse', 'POST')).status, 405);
+});
+
+test('volume file download route requires authentication, streams content with the right MIME type, forwards the path, and removes the staged temp file', async t => {
+ const { api, agent, base } = await setup(t);
+ let args;
+ const stage = async content => { const filePath = path.join(tmpdir(), `volume-download-test-${randomUUID()}`); await writeFile(filePath, content); return filePath; };
+ agent.volumeManager.downloadFile = async (...input) => { args = input; return { filePath: await stage('hello volume'), filename: 'notes.txt' }; };
+ assert.equal((await fetch(base + '/api/volumes/data/file?path=folder%2Fnotes.txt')).status, 401);
+ const response = await api('/api/volumes/data/file?path=folder%2Fnotes.txt');
+ assert.equal(response.status, 200);
+ assert.equal(response.headers.get('content-type'), 'text/plain');
+ assert.equal(response.headers.get('content-disposition'), 'attachment; filename="notes.txt"');
+ assert.equal(await response.text(), 'hello volume');
+ assert.deepEqual(args, ['data', 'folder/notes.txt']);
+ assert.equal((await api('/api/volumes/data/file', 'POST')).status, 405);
+ let filePath;
+ agent.volumeManager.downloadFile = async () => { filePath = await stage('x'); return { filePath, filename: 'weird.unknownext' }; };
+ const weird = await api('/api/volumes/data/file?path=weird.unknownext');
+ assert.equal(weird.headers.get('content-type'), 'application/octet-stream');
+ await weird.text();
+ await waitForRemoval(filePath);
+ agent.volumeManager.downloadFile = async () => ({ filePath: await stage('x'), filename: 'no-extension' });
+ assert.equal((await api('/api/volumes/data/file?path=no-extension')).headers.get('content-type'), 'application/octet-stream');
+ // A failed cleanup unlink (e.g. permission denied on the containing directory) must not surface to the client.
+ const lockedDir = await mkdtemp(path.join(tmpdir(), 'volume-download-locked-'));
+ const lockedFile = path.join(lockedDir, 'locked.txt');
+ await writeFile(lockedFile, 'x');
+ await chmod(lockedDir, 0o500);
+ t.after(async () => { await chmod(lockedDir, 0o700); await rm(lockedDir, { recursive: true, force: true }); });
+ agent.volumeManager.downloadFile = async () => ({ filePath: lockedFile, filename: 'locked.txt' });
+ assert.equal((await api('/api/volumes/data/file?path=locked.txt')).status, 200);
+ assert.equal((await readFile(lockedFile)).toString(), 'x');
+ agent.volumeManager.downloadFile = async () => ({ filePath: await stage('x'), filename: '' });
+ assert.equal((await api('/api/volumes/data/file?path=x')).headers.get('content-type'), 'application/octet-stream');
+ agent.volumeManager.downloadFile = async () => ({ filePath: await stage('x'), filename: 'evil"\r\nX-Injected: 1.txt' });
+ const sanitized = await api('/api/volumes/data/file?path=evil');
+ assert.equal(sanitized.status, 200);
+ assert.equal(sanitized.headers.get('content-disposition'), 'attachment; filename="evilX-Injected: 1.txt"');
+ assert.equal(sanitized.headers.get('x-injected'), null);
+ agent.volumeManager.downloadFile = async () => { throw Object.assign(Error('File is too large to download (limit 1 GiB)'), { statusCode: 413 }); };
+ assert.equal((await api('/api/volumes/data/file?path=big')).status, 413);
 });
 
 test('backup downloads require Basic authentication and expire on access', async t => {

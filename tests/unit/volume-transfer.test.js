@@ -144,6 +144,15 @@ test('helper and browser reject failures and always clean up', async () => {
   output = 'x'.repeat(3 * 1024 * 1024 + 1);
   await assert.rejects(manager.browse('data'), { statusCode: 413 });
   assert.equal(removed, 4);
+  await assert.rejects(manager.downloadFile('missing', 'file'), { statusCode: 404 });
+  output = 'file contents'; exitCode = 0;
+  const downloaded = await manager.downloadFile('data', 'file');
+  assert.equal(downloaded.filename, 'file');
+  assert.equal((await readFile(downloaded.filePath)).toString(), 'file contents');
+  await rm(downloaded.filePath, { force: true });
+  output = JSON.stringify({ error: 'denied' }); exitCode = 1;
+  await assert.rejects(manager.downloadFile('data', 'file'), /denied/);
+  assert.equal(removed, 6);
 });
 
 test('backup cleanup handles invalid metadata and missing backup directories', async t => {
