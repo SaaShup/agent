@@ -2410,7 +2410,7 @@
           "agent volumes"
         ],
         "summary": "Download a file from a volume read-only",
-        "description": "Streams a single regular file's raw bytes (up to 1 GiB). Symbolic links cannot be opened.",
+        "description": "Streams a single regular file's raw bytes (up to 5 GiB). Symbolic links cannot be opened.",
         "parameters": [
           {
             "name": "name",
@@ -2441,7 +2441,7 @@
             "description": "Volume not found"
           },
           "413": {
-            "description": "File is too large to download (limit 1 GiB)"
+            "description": "File is too large to download (limit 5 GiB)"
           }
         }
       }

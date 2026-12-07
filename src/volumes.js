@@ -3,15 +3,39 @@ import { promisify } from 'node:util';
 import { readdir, statfs, mkdir, stat, unlink, writeFile, readFile } from 'node:fs/promises';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
+import { Transform } from 'node:stream';
 import { createGzip, createGunzip } from 'node:zlib';
 import http from 'node:http';
 import https from 'node:https';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import os from 'node:os';
 import { diskUsage, demux } from './docker.js';
 
 export const projectLabel = 'com.saashup.quota.project';
 const invalid = (message, statusCode = 409) => Object.assign(Error(message), { statusCode });
+// Strips Docker's 8-byte exec multiplexing frame headers while streaming,
+// so large file downloads never have to sit fully in memory (unlike demux(),
+// which needs the whole buffer up front for the small, bounded exec outputs
+// used elsewhere in this file).
+function demuxStream() {
+  let buffered = Buffer.alloc(0);
+  return new Transform({
+    transform(chunk, encoding, callback) {
+      buffered = buffered.length ? Buffer.concat([buffered, chunk]) : chunk;
+      let offset = 0;
+      while (offset + 8 <= buffered.length && buffered[offset] <= 2 && buffered.readUIntBE(offset + 1, 3) === 0) {
+        const size = buffered.readUInt32BE(offset + 4);
+        if (offset + 8 + size > buffered.length) break;
+        this.push(buffered.subarray(offset + 8, offset + 8 + size));
+        offset += size + 8;
+      }
+      buffered = buffered.subarray(offset);
+      callback();
+    },
+    flush(callback) { if (buffered.length) this.push(buffered); callback(); },
+  });
+}
 export function volumeInput(data = {}) {
   if (!data || typeof data !== 'object' || typeof data.name !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]+$/.test(data.name)) throw invalid('A valid Docker volume name is required (at least two characters)', 400);
   const max = data.max_size === undefined ? 0 : data.max_size;
@@ -25,6 +49,8 @@ export class Volumes {
     Object.assign(this, { docker, store, root: process.env.VOLUME_QUOTA_HOST_ROOT || '/', readdir, statfs }, options);
     this.tools = options.tools || new QuotaTools(this.root);
     this.enabled = options.enabled ?? Boolean(process.env.VOLUME_QUOTA_HOST_ROOT);
+    // Staged on disk, not buffered in RAM, so this only needs to guard against filling the disk.
+    this.downloadLimit = options.downloadLimit ?? (Number(process.env.VOLUME_DOWNLOAD_LIMIT_GIB) || 5) * 1024 * 1024 * 1024;
     this.pending = Promise.resolve();
     this.backupCleanup = setInterval(() => this.cleanupBackups().catch(error => this.writeError(error.message)), 60000);
     this.backupCleanup.unref();
@@ -238,19 +264,21 @@ export class Volumes {
     if (typeof requested !== 'string' || !requested || requested.length > 4096 || requested.startsWith('/') || requested.includes('\0') || requested.split('/').some(part => part === '..' || part === '.')) throw invalid('Invalid volume path', 400);
     if (!((await this.docker.listVolumes()).Volumes || []).some(volume => volume.Name === input.name)) throw invalid('Volume not found', 404);
     const helper = await this.helper(input.name, '/source', true);
+    const tmpFile = path.join(os.tmpdir(), `volume-download-${randomUUID()}`);
     try {
       const exec = await helper.exec({ Cmd: ['node', '/app/src/volume-browser.js', requested, '--download'], AttachStdout: true, AttachStderr: true, Tty: false });
       const stream = await exec.start({ Detach: false, Tty: false });
-      const chunks = []; let size = 0;
-      const limit = 1024 * 1024 * 1024;
-      for await (const chunk of stream) { size += chunk.length; if (size > limit) { stream.destroy(); throw invalid('File is too large to download (limit 1 GiB)', 413); } chunks.push(chunk); }
-      const output = demux(Buffer.concat(chunks));
+      const limit = this.downloadLimit; let size = 0;
+      const sizeGuard = new Transform({ transform(chunk, encoding, callback) { size += chunk.length; callback(size > limit ? invalid(`File is too large to download (limit ${limit / (1024 * 1024 * 1024)} GiB)`, 413) : null, chunk); } });
+      try { await pipeline(stream, demuxStream(), sizeGuard, createWriteStream(tmpFile)); }
+      catch (error) { await unlink(tmpFile).catch(() => {}); throw error; }
       if ((await exec.inspect()).ExitCode !== 0) {
         let message = 'Unable to read volume contents';
-        try { message = JSON.parse(output.toString('utf8')).error || message; } catch { /* non-JSON stderr noise; keep the default message */ }
+        try { message = JSON.parse(await readFile(tmpFile, 'utf8')).error || message; } catch { /* non-JSON stderr noise; keep the default message */ }
+        await unlink(tmpFile).catch(() => {});
         throw invalid(message, 400);
       }
-      return { content: output, filename: path.posix.basename(requested) };
+      return { filePath: tmpFile, filename: path.posix.basename(requested) };
     } finally { await helper.remove({ force: true, v: true }).catch(() => {}); }
   }
   async backup(name) {

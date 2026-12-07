@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, symlink, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, symlink, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -138,7 +138,9 @@ test('downloadFile validates the path, mounts the helper read-only, and streams 
     };
   };
   const result = await manager.downloadFile('data', 'folder/hello.txt');
-  assert.deepEqual(result, { content: Buffer.from('file bytes'), filename: 'hello.txt' });
+  assert.equal(result.filename, 'hello.txt');
+  assert.equal((await readFile(result.filePath)).toString(), 'file bytes');
+  await rm(result.filePath, { force: true });
   assert.deepEqual(args, ['data', '/source', true]);
   assert.equal(removed, true);
   await assert.rejects(manager.downloadFile('data', ''), { statusCode: 400 });
@@ -146,16 +148,35 @@ test('downloadFile validates the path, mounts the helper read-only, and streams 
   await assert.rejects(manager.downloadFile('missing', 'file'), { statusCode: 404 });
 });
 
-test('downloadFile rejects oversized output and surfaces JSON or generic errors from a failed read', async () => {
+test('downloadFile reassembles a frame split across chunks and continues into the next frame in the same chunk', async () => {
   const manager = new Volumes({ listVolumes: async () => ({ Volumes: [{ Name: 'data' }] }) }, {});
+  const frame1 = frame(1, Buffer.from('ABCDEFGHIJKLMNOPQRSTUV'));
+  const frame2 = frame(1, Buffer.from('XY'));
+  const chunks = [frame1.subarray(0, 13), Buffer.concat([frame1.subarray(13), frame2])];
   manager.helper = async () => ({
     exec: async () => ({
-      start: async () => (await import('node:stream')).Readable.from([frame(1, Buffer.alloc(1024 * 1024 * 1024 + 1, 65))]),
+      start: async () => (await import('node:stream')).Readable.from(chunks),
       inspect: async () => ({ ExitCode: 0 }),
     }),
     remove: async () => {},
   });
-  await assert.rejects(manager.downloadFile('data', 'big'), { statusCode: 413 });
+  const result = await manager.downloadFile('data', 'split.txt');
+  assert.equal((await readFile(result.filePath)).toString(), 'ABCDEFGHIJKLMNOPQRSTUVXY');
+  await rm(result.filePath, { force: true });
+});
+
+test('downloadFile rejects oversized output and surfaces JSON or generic errors from a failed read', async () => {
+  // downloadLimit is overridden to a tiny value so the oversized case doesn't need to push gigabytes through the test.
+  const tinyLimitManager = new Volumes({ listVolumes: async () => ({ Volumes: [{ Name: 'data' }] }) }, {}, { downloadLimit: 10 });
+  tinyLimitManager.helper = async () => ({
+    exec: async () => ({
+      start: async () => (await import('node:stream')).Readable.from([frame(1, Buffer.alloc(11, 65))]),
+      inspect: async () => ({ ExitCode: 0 }),
+    }),
+    remove: async () => {},
+  });
+  await assert.rejects(tinyLimitManager.downloadFile('data', 'big'), { statusCode: 413 });
+  const manager = new Volumes({ listVolumes: async () => ({ Volumes: [{ Name: 'data' }] }) }, {});
   manager.helper = async () => ({
     exec: async () => ({
       start: async () => (await import('node:stream')).Readable.from([frame(2, Buffer.from(JSON.stringify({ error: 'Only regular files can be downloaded' })))]),

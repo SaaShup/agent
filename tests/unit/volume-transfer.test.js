@@ -146,7 +146,10 @@ test('helper and browser reject failures and always clean up', async () => {
   assert.equal(removed, 4);
   await assert.rejects(manager.downloadFile('missing', 'file'), { statusCode: 404 });
   output = 'file contents'; exitCode = 0;
-  assert.deepEqual(await manager.downloadFile('data', 'file'), { content: Buffer.from('file contents'), filename: 'file' });
+  const downloaded = await manager.downloadFile('data', 'file');
+  assert.equal(downloaded.filename, 'file');
+  assert.equal((await readFile(downloaded.filePath)).toString(), 'file contents');
+  await rm(downloaded.filePath, { force: true });
   output = JSON.stringify({ error: 'denied' }); exitCode = 1;
   await assert.rejects(manager.downloadFile('data', 'file'), /denied/);
   assert.equal(removed, 6);

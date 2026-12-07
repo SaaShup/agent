@@ -7,9 +7,11 @@ export async function metrics(agent) {
     const name = `agent_container_${state}`;
     output += `# HELP ${name} Show if a container is ${state === 'running' ? 'running' : 'exited'}\n# TYPE ${name} gauge\n`;
     for (const c of containers.filter(c => c.State === state)) {
+      // Exit code is stable once a container has stopped, unlike elapsed time, so it's safe to
+      // label without growing the series; strip the "... ago" suffix that would otherwise do that.
       const health = /\((healthy|unhealthy|health: starting)\)/.exec(c.Status || '');
-      const status = c.State + (health ? ` ${health[0]}` : '');
-      output += `${name}{name="${escape(c.Names?.[0] || '')}", state="${escape(c.State)}"${state === 'exited' ? '' : `, status="${escape(status)}"`}} 1\n`;
+      const status = state === 'exited' ? (/^Exited \(\d+\)/.exec(c.Status || '')?.[0] ?? c.State) : c.State + (health ? ` ${health[0]}` : '');
+      output += `${name}{name="${escape(c.Names?.[0] || '')}", state="${escape(c.State)}", status="${escape(status)}"} 1\n`;
     }
     output += '\n';
   }

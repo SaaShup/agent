@@ -93,4 +93,6 @@ In the agent UI, select **Backup** on the source volume, then **Restore** on an 
 
 Select **Browse files** on a volume to navigate folders and preview text files up to 1 MiB. The browser mounts the volume read-only and does not follow symbolic links. The authenticated API is `GET /api/volumes/{name}/browse?path=relative/path`; an empty path lists the volume root. Directories display up to 1,000 entries.
 
+Any file, including ones too large or binary to preview, can be downloaded as-is via **Download** or `GET /api/volumes/{name}/file?path=relative/path`. It streams to a temporary file on disk rather than buffering in memory, up to 5 GiB by default; set `VOLUME_DOWNLOAD_LIMIT_GIB` to change that limit.
+
 The container terminal has a **Fullscreen** control; use **Exit fullscreen** or Escape to return.

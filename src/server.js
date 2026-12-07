@@ -1,7 +1,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { randomBytes, X509Certificate } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat, unlink } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { Transform, pipeline } from 'node:stream';
 import { authenticated, sameOrigin } from './auth.js';
@@ -193,9 +193,13 @@ export function createServer(agent, tlsOptions) {
       const volumeFile = route.match(/^\/api\/volumes\/([^/]+)\/file$/);
       if (volumeFile) {
         if (req.method !== 'GET') { res.setHeader('Allow', 'GET'); return send(res, 405, { message: 'File download requires GET' }); }
-        const { content, filename } = await agent.volumeDownloadFile(decodeURIComponent(volumeFile[1]), url.searchParams.get('path') || '');
-        res.writeHead(200, { 'Content-Type': mimeType(filename), 'Content-Length': content.length, 'Content-Disposition': `attachment; filename="${filename.replace(/["\r\n]/g, '')}"`, 'Cache-Control': 'no-store' });
-        return res.end(content);
+        const { filePath, filename } = await agent.volumeDownloadFile(decodeURIComponent(volumeFile[1]), url.searchParams.get('path') || '');
+        try {
+          const { size } = await stat(filePath);
+          res.writeHead(200, { 'Content-Type': mimeType(filename), 'Content-Length': size, 'Content-Disposition': `attachment; filename="${filename.replace(/["\r\n]/g, '')}"`, 'Cache-Control': 'no-store' });
+          await new Promise((resolve, reject) => { const stream = createReadStream(filePath); stream.on('error', reject); stream.on('end', resolve); stream.pipe(res); });
+        } finally { await unlink(filePath).catch(() => {}); }
+        return;
       }
       const backupDownload = route.match(/^\/api\/volumes\/backups\/([^/]+)\/download$/);
       if (backupDownload) {
