@@ -5,7 +5,7 @@ Baseline: commit `96d321b7f967517cd1f966ba4e0b332380f6977d`, original `flows.jso
 | Accounted feature | Implementation | Evidence / verification scope |
 | --- | --- | --- |
 | GET `/`, `/doc`, `/openapi`; JSON/YAML schemas | Native authenticated static allowlist | Hurl smoke, read integration, Playwright navigation |
-| GET `/info` with message/configured/version/flows/docker/dockerInfo/config | `Agent.info` | Original smoke and version Hurl; fixture integration |
+| GET `/info` with message/configured/version/docker/dockerInfo/config | `Agent.info` | Original smoke and version Hurl; fixture integration |
 | GET `/system/usage`, all six aggregate size fields | `docker.usage`, `diskUsage` | Read Hurl, aggregation unit test, browser overview |
 | GET `/api/containers`, complete inspect array including empty state | `Agent.containers` | Hurl lifecycle/read, browser lists |
 | GET `/api/images`, `/api/networks`, `/api/volumes` | Native routes and Dockerode | Read/image/network/volume Hurl |

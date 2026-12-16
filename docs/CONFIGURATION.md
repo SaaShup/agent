@@ -20,6 +20,8 @@
 
 `config.js` retains `netbox_url`, `netbox_token`, `ui`, `id`, `endpoint`, and `flows` (`"0"`), plus existing unknown keys. `registries.js` retains registry/image associations. These files contain JSON, despite their historical extension; they are never evaluated as JavaScript. Writes are serialized and atomic, with mode 0600. The files are saved on changes, every minute, and on graceful shutdown. HTTP JSON bodies are limited to 1 MiB, collected Docker output to 16 MiB, WebSocket messages to 1 MiB and terminal output buffering to 8 MiB. NetBox requests time out after 15 seconds.
 
+`GET /info` reports `hostType` as `physical`, `virtual`, or `unknown`, and `hostVendor` and `productName` from DMI (or `null` if unavailable). These are detected once at startup from available Linux DMI and CPU indicators. Detection is best effort: missing or ambiguous indicators return `unknown` for the type. Remote or nonstandard Docker endpoints return `unknown` for the type and `null` for the vendor and product name. Virtualization can be concealed by a hypervisor, so a `physical` result is not a guarantee.
+
 ## Native HTTPS on port 1880
 
 No reverse proxy is required. Set the public agent IP before first enabling HTTPS:

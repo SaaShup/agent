@@ -47,6 +47,24 @@ test.describe("navigation & load", () => {
   });
 });
 
+test('Overview displays host hardware and handles missing information', async ({page}) => {
+  const info = await (await page.request.get('/info')).json();
+  let hardware = {hostType:'physical', productName:'Example workstation', NCPU:8, MemTotal:16 * 1024 ** 3};
+  await page.route('**/info', route => route.fulfill({json:{...info, hostType:hardware.hostType, productName:hardware.productName, dockerInfo:{...info.dockerInfo, NCPU:hardware.NCPU, MemTotal:hardware.MemTotal}}}));
+  const value = (label:string) => page.locator('#info-list dt').filter({hasText:new RegExp(`^${label}$`)}).locator('+ dd');
+  await page.goto('/');
+  await expect(value('Host type')).toHaveText('physical');
+  await expect(value('Product name')).toHaveText('Example workstation');
+  await expect(page.locator('#host-cpus')).toHaveText('CPUs: 8');
+  await expect(page.locator('#host-memory')).toHaveText('Memory: 16 GiB');
+  hardware = {hostType:'unknown', productName:'', NCPU:0, MemTotal:0};
+  await page.reload();
+  await expect(value('Host type')).toHaveText('unknown');
+  await expect(value('Product name')).toHaveText('—');
+  await expect(page.locator('#host-cpus')).toHaveText('CPUs: —');
+  await expect(page.locator('#host-memory')).toHaveText('Memory: —');
+});
+
 
 for (const sample of [
   {name:'days and sub-day durations', uptime:{system:183845.9,agent:65.8},system:'2d 3h 4m 5s',agent:'0h 1m 5s'},
