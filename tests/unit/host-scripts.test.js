@@ -82,6 +82,49 @@ test('does not reject legitimate rm usage that is not a root wipe', async () => 
   }
 });
 
+test('kill signals the whole process group, not just the directly spawned process', async () => {
+  const originalKill = process.kill;
+  const groupCalls = [];
+  const directCalls = [];
+  process.kill = (pid, signal) => { groupCalls.push([pid, signal]); };
+  try {
+    const runner = new HostScriptRunner({ ...fakeFs, enabled: true, root: '/', spawn: () => {
+      const child = new EventEmitter();
+      child.pid = 4242;
+      child.kill = signal => { directCalls.push(signal); };
+      setImmediate(() => child.emit('spawn'));
+      return child;
+    } });
+    const child = await runner.exec('echo hi');
+    child.kill();
+    child.kill('SIGKILL');
+    assert.deepEqual(groupCalls, [[-4242, 'SIGTERM'], [-4242, 'SIGKILL']]);
+    assert.deepEqual(directCalls, []);
+    child.emit('close', 0);
+    await new Promise(resolve => setImmediate(resolve));
+  } finally { process.kill = originalKill; }
+});
+
+test('kill falls back to signaling the process directly if the process group is already gone', async () => {
+  const originalKill = process.kill;
+  process.kill = () => { throw Object.assign(Error('ESRCH'), { code: 'ESRCH' }); };
+  try {
+    const directCalls = [];
+    const runner = new HostScriptRunner({ ...fakeFs, enabled: true, root: '/', spawn: () => {
+      const child = new EventEmitter();
+      child.pid = 4343;
+      child.kill = signal => { directCalls.push(signal); };
+      setImmediate(() => child.emit('spawn'));
+      return child;
+    } });
+    const child = await runner.exec('echo hi');
+    child.kill('SIGTERM');
+    assert.deepEqual(directCalls, ['SIGTERM']);
+    child.emit('close', 0);
+    await new Promise(resolve => setImmediate(resolve));
+  } finally { process.kill = originalKill; }
+});
+
 test('missing nsenter surfaces a clear rebuild message and cleans up the script file', async () => {
   const runner = new HostScriptRunner({ ...fakeFs, enabled: true, root: '/proc/1/root', spawn: () => { const child = new EventEmitter(); setImmediate(() => child.emit('error', Object.assign(Error('spawn nsenter ENOENT'), { code: 'ENOENT' }))); return child; } });
   await assert.rejects(runner.exec('echo hi'), error => error.statusCode === 503 && /Rebuild the agent image/.test(error.message));
