@@ -90,9 +90,9 @@ function navigate() {
   if (id !== 'containers') { for (const controller of logStreams) controller.abort(); logStreams.clear(); }
   for (const section of document.querySelectorAll('main > section')) section.hidden = section.id !== id;
   for (const a of document.querySelectorAll('nav a')) { if (a.hash === `#${id}`) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
-  const descriptions = { info: 'A clear view of your host, workloads, and resources.', containers: 'Manage workloads and inspect their configuration, activity, and access.', images: 'Explore local images, their registries, and the workloads using them.', networks: 'Manage the connections between your workloads.', volumes: 'Keep track of persistent storage and the workloads using it.', registries: 'See where your images come from and what is available locally.', 'ssh-keys': 'Manage public keys authorized to access this host.', settings: 'Connect this host to your management platform.' };
+  const descriptions = { info: 'A clear view of your host, workloads, and resources.', containers: 'Manage workloads and inspect their configuration, activity, and access.', images: 'Explore local images, their registries, and the workloads using them.', networks: 'Manage the connections between your workloads.', volumes: 'Keep track of persistent storage and the workloads using it.', registries: 'See where your images come from and what is available locally.', 'ssh-keys': 'Manage public keys authorized to access this host.', 'host-scripts': 'Run a script directly on the Docker host with the agent’s own privileges.', settings: 'Connect this host to your management platform.' };
   $('#page-description').textContent = descriptions[id];
-  $('#page-title').textContent = id === 'info' ? 'Overview' : id === 'ssh-keys' ? 'Host SSH keys' : id.charAt(0).toUpperCase() + id.slice(1);
+  $('#page-title').textContent = id === 'info' ? 'Overview' : id === 'ssh-keys' ? 'Host SSH keys' : id === 'host-scripts' ? 'Host scripts' : id.charAt(0).toUpperCase() + id.slice(1);
   if (id === 'ssh-keys' && state.sshKeysEnabled) sshWork(loadSsh);
   if (id === 'settings') loadAccess().catch(error);
 }
@@ -307,6 +307,10 @@ async function refresh() {
     $('#ssh-reload').hidden = !state.sshKeysEnabled;
     if (!state.sshKeysEnabled) { $('#ssh_num').textContent = '0'; $('#ssh-status').textContent = 'Host SSH key management is disabled.'; $('#ssh-management').hidden = true; }
     else await sshWork(loadSsh);
+    state.hostScriptsAvailable = info.hostScripts?.available === true;
+    $('#host-scripts-status').textContent = info.hostScripts?.reason || (state.hostScriptsAvailable ? 'Host script execution is enabled.' : 'Host script execution is disabled.');
+    $('#host-scripts-form').hidden = !state.hostScriptsAvailable;
+    $('#host-scripts-output').hidden = !state.hostScriptsAvailable;
     const results = await Promise.all([api('/system/usage'), ...types.map(t => api(`/api/${t}`))]); const usage = results[0];
     types.forEach((type, i) => { const data = results[i+1]; state[type] = data.Volumes || data; });
     types.forEach(type => { $(`#${type}_num`).textContent = state[type].length; $(`#${type}-count`).textContent = state[type].length; $(`#${type}-list`).replaceChildren(...state[type].map(r => resourceCard(type,r))); });
@@ -523,4 +527,36 @@ $('#volume-restore-form').onsubmit = async e => {
     await refresh();
     notify('Volume restored'); dismiss();
   } catch (e) { $('#volume-restore-error').textContent = e.message; $('#volume-restore-error').hidden = false; }
+};
+let hostScriptController;
+$('#host-scripts-stop').onclick = () => hostScriptController?.abort();
+$('#host-scripts-form').onsubmit = async event => {
+  event.preventDefault();
+  $('#host-scripts-error').hidden = true;
+  let env;
+  try { env = $('#host-scripts-env').value.trim() ? JSON.parse($('#host-scripts-env').value) : undefined; }
+  catch { $('#host-scripts-error').textContent = 'Environment variables must be valid JSON.'; $('#host-scripts-error').hidden = false; return; }
+  const output = $('#host-scripts-output');
+  output.textContent = '';
+  const controller = new AbortController(); hostScriptController = controller;
+  $('#host-scripts-run').disabled = true; $('#host-scripts-stop').disabled = false;
+  try {
+    const response = await fetch('/api/engine/host/scripts/exec', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data: { content: $('#host-scripts-content').value, env } }), signal: controller.signal });
+    if (!response.ok) { let message; try { message = (await response.json()).message; } catch {} throw Error(message || `HTTP ${response.status}`); }
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      let index;
+      while ((index = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, index); buffer = buffer.slice(index + 1);
+        if (!line) continue;
+        const chunk = JSON.parse(line);
+        output.textContent += 'exitCode' in chunk ? `\n[exit code ${chunk.exitCode}]\n` : chunk.data;
+      }
+      if (done) break;
+    }
+  } catch (e) { if (!controller.signal.aborted) { $('#host-scripts-error').textContent = e.message; $('#host-scripts-error').hidden = false; } }
+  finally { if (hostScriptController === controller) hostScriptController = undefined; $('#host-scripts-run').disabled = !state.hostScriptsAvailable; $('#host-scripts-stop').disabled = true; }
 };

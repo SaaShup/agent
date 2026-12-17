@@ -38,6 +38,15 @@ test('operation queues serialize a resource, allow independent work and recover 
   assert.equal(JSON.parse(log.mock.calls[0].arguments[0]).msg, 'test log');
 });
 
+test('host script execution delegates to the runner and reports its capability on info', async t => {
+  const { agent } = setup(t);
+  const calls = [];
+  agent.hostScripts.exec = async (content, env) => { calls.push([content, env]); return 'child'; };
+  assert.equal(await agent.hostScriptExec('echo hi', { A: '1' }), 'child');
+  assert.deepEqual(calls, [['echo hi', { A: '1' }]]);
+  assert.deepEqual((await agent.info()).hostScripts, { available: false, reason: 'Host script execution is disabled; set HOST_EXEC_ROOT to enable it' });
+});
+
 test('inventory tolerates disappeared containers but propagates Engine failures', async t => {
   const { agent, docker } = setup(t);
   docker.listContainers = async () => [{ Id: 'gone' }];

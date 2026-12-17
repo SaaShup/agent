@@ -221,6 +221,20 @@ export function createServer(agent, tlsOptions) {
         const url = new URL(result.download_path, `${protocol}://${host}`).toString();
         return send(res, 200, { url, backup_id: result.backup_id, created_at: result.created_at });
       }
+      if (route === '/api/engine/host/scripts/exec') {
+        if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return send(res, 405, { message: 'Host script execution requires POST' }); }
+        const input = await body(req);
+        const child = await agent.hostScriptExec(input.data?.content, input.data?.env);
+        if (res.destroyed) { child.kill(); return; }
+        res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+        res.flushHeaders();
+        const write = line => { if (!res.destroyed) res.write(`${JSON.stringify(line)}\n`); };
+        res.on('close', () => { if (!res.writableEnded) child.kill(); });
+        child.stdout.on('data', chunk => write({ stream: 'stdout', data: chunk.toString('utf8') }));
+        child.stderr.on('data', chunk => write({ stream: 'stderr', data: chunk.toString('utf8') }));
+        await new Promise(resolve => child.once('close', code => { write({ exitCode: code ?? -1 }); res.end(); resolve(); }));
+        return;
+      }
       if (route === '/api/engine/volumes/restore') {
         if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return send(res, 405, { message: 'Volume restore requires POST' }); }
         const input = await body(req);

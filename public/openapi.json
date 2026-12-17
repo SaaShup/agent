@@ -2331,6 +2331,76 @@
         }
       }
     },
+    "/api/engine/host/scripts/exec": {
+      "post": {
+        "tags": [
+          "agent host"
+        ],
+        "summary": "Run a script on the Docker host and stream its output",
+        "description": "Writes the script to disk and runs it with the agent's own privileges \u2014 on the host rather than in a container \u2014 using nsenter to enter the host's mount namespace and root when the agent itself runs isolated (HOST_EXEC_ROOT=/proc/1/root). Disabled unless HOST_EXEC_ROOT is set; see /info's hostScripts field. The response is newline-delimited JSON streamed as it is produced: one line per chunk of stdout or stderr, and a final line with the exit code (-1 if the process was killed by a signal).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "data"
+                ],
+                "properties": {
+                  "data": {
+                    "type": "object",
+                    "required": [
+                      "content"
+                    ],
+                    "properties": {
+                      "content": {
+                        "type": "string",
+                        "description": "Shell script to run on the host"
+                      },
+                      "env": {
+                        "type": "object",
+                        "description": "Additional environment variables for the script, keyed by a valid variable name",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "data": {
+                  "content": "#!/bin/sh\nset -e\necho provisioning on \"$(hostname)\"\n",
+                  "env": {
+                    "OPENSTACK_RELEASE": "2026.1"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Streaming script output",
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "{\"stream\":\"stdout\",\"data\":\"provisioning on host1\\n\"}\n{\"exitCode\":0}\n"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid script content or environment variables"
+          },
+          "503": {
+            "description": "Host script execution is disabled or the agent is missing nsenter"
+          }
+        }
+      }
+    },
     "/api/volumes/backups/{backup_id}/download": {
       "get": {
         "tags": [
