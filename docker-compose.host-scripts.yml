@@ -1,0 +1,9 @@
+# Enable host-level script execution by the agent; no separate service.
+services:
+  agent:
+    user: "0:0"
+    pid: host
+    privileged: true
+    cap_drop: !reset []
+    environment:
+      HOST_EXEC_ROOT: /proc/1/root

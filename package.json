@@ -1,6 +1,6 @@
 {
   "name": "paashup-agent",
-  "version": "2.10.0",
+  "version": "2.11.0",
   "description": "Management agent for PaasHup",
   "type": "module",
   "private": true,
@@ -12,6 +12,7 @@
     "build:light": "docker compose -f docker-compose.yml up -d --build",
     "build:ssh": "node scripts/check-ssh-file.mjs && docker compose -f docker-compose.yml -f docker-compose.ssh.yml up -d --build",
     "build:quota": "docker compose -f docker-compose.yml -f docker-compose.quotas.yml up -d --build",
+    "build:host-scripts": "docker compose -f docker-compose.yml -f docker-compose.host-scripts.yml up -d --build",
     "start": "node src/index.js",
     "test": "bash tests/run.sh",
     "test:unit": "node --test --experimental-test-coverage --test-coverage-include='src/**/*.js' --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 tests/unit/*.test.js tests/integration/*.test.js",
@@ -21,7 +22,8 @@
     "test:compat": "bash tests/compat/run.sh",
     "test:browser": "bash tests/e2e/run.sh",
     "test:quota": "node --test tests/host/volume-quotas.test.js",
-    "build:all": "node scripts/check-ssh-file.mjs && docker compose -f docker-compose.yml -f docker-compose.ssh.yml -f docker-compose.quotas.yml up -d --build"
+    "test:dockerfile-permissions": "node --test tests/host/dockerfile-permissions.test.js",
+    "build:all": "node scripts/check-ssh-file.mjs && docker compose -f docker-compose.yml -f docker-compose.ssh.yml -f docker-compose.quotas.yml -f docker-compose.host-scripts.yml up -d --build"
   },
   "license": "ISC",
   "dependencies": {

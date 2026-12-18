@@ -38,6 +38,44 @@ test('operation queues serialize a resource, allow independent work and recover 
   assert.equal(JSON.parse(log.mock.calls[0].arguments[0]).msg, 'test log');
 });
 
+test('host script execution delegates to the runner and reports its capability on info', async t => {
+  const { agent } = setup(t);
+  const calls = [];
+  agent.hostScripts.exec = async (content, env) => { calls.push([content, env]); return 'child'; };
+  assert.equal(await agent.hostScriptExec('echo hi', { A: '1' }), 'child');
+  assert.deepEqual(calls, [['echo hi', { A: '1' }]]);
+  assert.deepEqual((await agent.info()).hostScripts, { available: false, reason: 'Host script execution is disabled; set HOST_EXEC_ROOT to enable it' });
+});
+
+test('host script library CRUD and run-by-id delegate to the library and the runner', async t => {
+  const { agent } = setup(t);
+  const libraryCalls = [];
+  agent.hostScriptLibrary = {
+    list: async () => { libraryCalls.push(['list']); return ['a']; },
+    get: async id => { libraryCalls.push(['get', id]); return { id, content: 'echo stored' }; },
+    create: async data => { libraryCalls.push(['create', data]); return 'created'; },
+    update: async (id, data) => { libraryCalls.push(['update', id, data]); return 'updated'; },
+    remove: async id => { libraryCalls.push(['remove', id]); return {}; },
+  };
+  const execCalls = [];
+  agent.hostScripts.exec = async (content, env) => { execCalls.push([content, env]); return 'child'; };
+  assert.deepEqual(await agent.hostScriptList(), ['a']);
+  assert.deepEqual(await agent.hostScriptGet('id-1'), { id: 'id-1', content: 'echo stored' });
+  assert.equal(await agent.hostScriptCreate({ name: 'n', content: 'echo hi' }), 'created');
+  assert.equal(await agent.hostScriptUpdate('id-1', { name: 'n2' }), 'updated');
+  assert.deepEqual(await agent.hostScriptDelete('id-1'), {});
+  assert.equal(await agent.hostScriptRun('id-1', { A: '1' }), 'child');
+  assert.deepEqual(execCalls, [['echo stored', { A: '1' }]]);
+  assert.deepEqual(libraryCalls, [
+    ['list'],
+    ['get', 'id-1'],
+    ['create', { name: 'n', content: 'echo hi' }],
+    ['update', 'id-1', { name: 'n2' }],
+    ['remove', 'id-1'],
+    ['get', 'id-1'],
+  ]);
+});
+
 test('inventory tolerates disappeared containers but propagates Engine failures', async t => {
   const { agent, docker } = setup(t);
   docker.listContainers = async () => [{ Id: 'gone' }];

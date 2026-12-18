@@ -41,15 +41,19 @@ docker compose down
 For named volumes with 1, 5, or 10 GiB limits (or unlimited), follow the [ext4 project quota setup guide](docs/VOLUME-QUOTAS.md).
 
 For optional host SSH key management, follow the [SSH setup guide](docs/HOST-SSH-KEYS.md).
+
+To run a script directly on the Docker host (not in a container) with the agent's own privileges, streaming its output back, follow the [host script execution guide](docs/HOST-SCRIPTS.md).
+
 The build commands select which host features to enable:
 
 | Command | Features |
 | --- | --- |
-| `npm run build` | HTTPS on port 1880, SSH key management and volume quotas (standard build) |
+| `npm run build` | HTTPS on port 1880, SSH key management, volume quotas and host script execution (standard build) |
 | `npm run build:light` | Basic agent |
 | `npm run build:ssh` | Basic agent and SSH key management |
 | `npm run build:quota` | Basic agent and volume quotas |
-| `npm run build:all` | SSH key management and volume quotas; uses the configured `HTTP_SECURE` value |
+| `npm run build:host-scripts` | Basic agent and host script execution |
+| `npm run build:all` | SSH key management, volume quotas and host script execution; uses the configured `HTTP_SECURE` value |
 
 For the standard build, configure the SSH file and host quota prerequisites; see the
 [combined setup](docs/VOLUME-QUOTAS.md#enable-ssh-key-management-and-quotas-together).

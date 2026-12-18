@@ -131,7 +131,7 @@ progress::-webkit-progress-bar { background: #eaf2f8; border-radius: 999px; }
 progress::-webkit-progress-value { background: linear-gradient(90deg, #0c6fa5, #37b9ed); border-radius: 999px; }
 progress::-moz-progress-bar { background: #1497d4; border-radius: 999px; }
 #settings-form { max-width: 600px; }
-#settings-form .actions { justify-content: flex-start; flex-wrap: wrap; }
+#settings-form .actions, #host-scripts-form .actions { justify-content: flex-start; flex-wrap: wrap; }
 #system-usage-chart svg { width: 100%; height: 12px; }
 main.documentation { margin-left: 0; }
 .checkbox-label { display: flex; gap: 10px; align-items: flex-start; line-height: 1.5; }

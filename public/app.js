@@ -90,9 +90,9 @@ function navigate() {
   if (id !== 'containers') { for (const controller of logStreams) controller.abort(); logStreams.clear(); }
   for (const section of document.querySelectorAll('main > section')) section.hidden = section.id !== id;
   for (const a of document.querySelectorAll('nav a')) { if (a.hash === `#${id}`) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
-  const descriptions = { info: 'A clear view of your host, workloads, and resources.', containers: 'Manage workloads and inspect their configuration, activity, and access.', images: 'Explore local images, their registries, and the workloads using them.', networks: 'Manage the connections between your workloads.', volumes: 'Keep track of persistent storage and the workloads using it.', registries: 'See where your images come from and what is available locally.', 'ssh-keys': 'Manage public keys authorized to access this host.', settings: 'Connect this host to your management platform.' };
+  const descriptions = { info: 'A clear view of your host, workloads, and resources.', containers: 'Manage workloads and inspect their configuration, activity, and access.', images: 'Explore local images, their registries, and the workloads using them.', networks: 'Manage the connections between your workloads.', volumes: 'Keep track of persistent storage and the workloads using it.', registries: 'See where your images come from and what is available locally.', 'ssh-keys': 'Manage public keys authorized to access this host.', 'host-scripts': 'Run a script directly on the Docker host with the agent’s own privileges.', settings: 'Connect this host to your management platform.' };
   $('#page-description').textContent = descriptions[id];
-  $('#page-title').textContent = id === 'info' ? 'Overview' : id === 'ssh-keys' ? 'Host SSH keys' : id.charAt(0).toUpperCase() + id.slice(1);
+  $('#page-title').textContent = id === 'info' ? 'Overview' : id === 'ssh-keys' ? 'Host SSH keys' : id === 'host-scripts' ? 'Host scripts' : id.charAt(0).toUpperCase() + id.slice(1);
   if (id === 'ssh-keys' && state.sshKeysEnabled) sshWork(loadSsh);
   if (id === 'settings') loadAccess().catch(error);
 }
@@ -307,6 +307,11 @@ async function refresh() {
     $('#ssh-reload').hidden = !state.sshKeysEnabled;
     if (!state.sshKeysEnabled) { $('#ssh_num').textContent = '0'; $('#ssh-status').textContent = 'Host SSH key management is disabled.'; $('#ssh-management').hidden = true; }
     else await sshWork(loadSsh);
+    state.hostScriptsAvailable = info.hostScripts?.available === true;
+    $('#host-scripts-status').textContent = info.hostScripts?.reason || (state.hostScriptsAvailable ? 'Host script execution is enabled.' : 'Host script execution is disabled.');
+    $('#host-scripts-management').hidden = !state.hostScriptsAvailable;
+    $('#host-scripts-output').hidden = !state.hostScriptsAvailable;
+    if (state.hostScriptsAvailable) await hostScriptsWork(loadHostScripts);
     const results = await Promise.all([api('/system/usage'), ...types.map(t => api(`/api/${t}`))]); const usage = results[0];
     types.forEach((type, i) => { const data = results[i+1]; state[type] = data.Volumes || data; });
     types.forEach(type => { $(`#${type}_num`).textContent = state[type].length; $(`#${type}-count`).textContent = state[type].length; $(`#${type}-list`).replaceChildren(...state[type].map(r => resourceCard(type,r))); });
@@ -415,6 +420,7 @@ $('#settings-form').onsubmit = async e => { e.preventDefault(); try { await api(
 $('#disconnect').onclick = async () => { try { if (confirm('Disconnect this agent from the management server?')) { await api('/api/engine/endpoint','DELETE'); await waitFor(async () => { const config = await api('/admin/config'); return !config.netbox_url && !config.netbox_token && !config.id; }); await loadAccess(); await refresh(); } } catch(e) { error(e); } };
 $('#sync-registries').onclick = async () => { try { await api('/api/engine/registries'); notify('Registry discovery requested'); dismiss(); } catch(e) { error(e); } };
 let sshRevision, sshBusy = false;
+let hostScriptController, editingScriptId, hostScriptsBusy = false;
 function sshFailure(e) { $('#ssh-error').textContent = e.message; $('#ssh-error').hidden = false; }
 async function loadSsh() {
   let result;
@@ -523,4 +529,100 @@ $('#volume-restore-form').onsubmit = async e => {
     await refresh();
     notify('Volume restored'); dismiss();
   } catch (e) { $('#volume-restore-error').textContent = e.message; $('#volume-restore-error').hidden = false; }
+};
+function hostScriptFailure(e) { $('#host-scripts-error').textContent = e.message; $('#host-scripts-error').hidden = false; }
+async function hostScriptsWork(work) {
+  if (hostScriptsBusy) return;
+  hostScriptsBusy = true; $('#host-scripts-error').hidden = true;
+  for (const b of document.querySelectorAll('#host-scripts-list button')) b.disabled = true;
+  try { await work(); } catch (e) { hostScriptFailure(e); }
+  finally { hostScriptsBusy = false; for (const b of document.querySelectorAll('#host-scripts-list button')) b.disabled = false; }
+}
+function syncHostScriptFormMode() {
+  $('#host-scripts-save').textContent = editingScriptId ? 'Update script' : 'Save script';
+  $('#host-scripts-new').hidden = !editingScriptId;
+}
+async function loadHostScriptForm(id) {
+  const script = await api(`/api/engine/host/scripts/${encodeURIComponent(id)}`);
+  editingScriptId = script.id;
+  $('#host-scripts-name').value = script.name; $('#host-scripts-content').value = script.content;
+  syncHostScriptFormMode();
+}
+function newHostScriptForm() {
+  editingScriptId = undefined;
+  $('#host-scripts-name').value = ''; $('#host-scripts-content').value = ''; $('#host-scripts-env').value = '';
+  syncHostScriptFormMode();
+}
+async function loadHostScripts() {
+  const scripts = await api('/api/engine/host/scripts');
+  $('#host-scripts-list').replaceChildren(...scripts.map(script => {
+    const card = node('article', undefined, 'card');
+    card.append(node('h3', script.name), node('p', `Updated ${new Date(script.updated_at).toLocaleString()}`, 'meta'));
+    const actions = node('div', undefined, 'actions');
+    actions.append(
+      button('Load', () => hostScriptsWork(() => loadHostScriptForm(script.id))),
+      button('Run', () => hostScriptsWork(async () => {
+        await runScriptStream(`/api/engine/host/scripts/${encodeURIComponent(script.id)}/exec`, { env: readHostScriptEnv() });
+      })),
+      button('Delete', () => hostScriptsWork(async () => {
+        if (!confirm(`Delete the saved script "${script.name}"?`)) return;
+        await api(`/api/engine/host/scripts/${encodeURIComponent(script.id)}`, 'DELETE');
+        if (editingScriptId === script.id) newHostScriptForm();
+        await loadHostScripts();
+      }), 'danger'),
+    );
+    card.append(actions);
+    return card;
+  }));
+}
+async function runScriptStream(url, data) {
+  const output = $('#host-scripts-output');
+  output.textContent = '';
+  const controller = new AbortController(); hostScriptController = controller;
+  $('#host-scripts-run').disabled = true; $('#host-scripts-stop').disabled = false;
+  try {
+    const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data }), signal: controller.signal });
+    if (!response.ok) { let message; try { message = (await response.json()).message; } catch {} throw Error(message || `HTTP ${response.status}`); }
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      let index;
+      while ((index = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, index); buffer = buffer.slice(index + 1);
+        if (!line) continue;
+        const chunk = JSON.parse(line);
+        output.textContent += 'exitCode' in chunk ? `\n[exit code ${chunk.exitCode}]\n` : chunk.data;
+      }
+      if (done) break;
+    }
+  } catch (e) { if (!controller.signal.aborted) hostScriptFailure(e); }
+  finally { if (hostScriptController === controller) hostScriptController = undefined; $('#host-scripts-run').disabled = !state.hostScriptsAvailable; $('#host-scripts-stop').disabled = true; }
+}
+$('#host-scripts-stop').onclick = () => hostScriptController?.abort();
+$('#host-scripts-new').onclick = newHostScriptForm;
+$('#host-scripts-save').onclick = () => hostScriptsWork(async () => {
+  const name = $('#host-scripts-name').value.trim();
+  if (!name) throw Error('A name is required to save a script.');
+  const data = { name, content: $('#host-scripts-content').value };
+  const script = editingScriptId ? await api(`/api/engine/host/scripts/${encodeURIComponent(editingScriptId)}`, 'PATCH', { data }) : await api('/api/engine/host/scripts', 'POST', { data });
+  editingScriptId = script.id;
+  syncHostScriptFormMode();
+  await loadHostScripts();
+  notify('Script saved'); dismiss();
+});
+function readHostScriptEnv() {
+  const raw = $('#host-scripts-env').value.trim();
+  if (!raw) return undefined;
+  try { return JSON.parse(raw); }
+  catch { throw Error('Environment variables must be valid JSON.'); }
+}
+$('#host-scripts-form').onsubmit = async event => {
+  event.preventDefault();
+  $('#host-scripts-error').hidden = true;
+  let env;
+  try { env = readHostScriptEnv(); }
+  catch (e) { hostScriptFailure(e); return; }
+  await runScriptStream('/api/engine/host/scripts/exec', { content: $('#host-scripts-content').value, env });
 };

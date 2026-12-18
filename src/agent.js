@@ -1,11 +1,12 @@
 import { Volumes } from './volumes.js';
+import { HostScriptRunner, HostScriptLibrary } from './host-scripts.js';
 import { uptime as systemUptime } from 'node:os';
 import { diskUsage, usage } from './docker.js';
 import { containerRecord, createOptions, imageRecord, networkSubnet } from './mapping.js';
 import { pruneDocker, pruneOptions } from './prune.js';
 import packageInfo from '../package.json' with { type: 'json' };
 export class Agent {
-  constructor(docker, store, netbox, version = packageInfo.version, hostInfo = { hostType: 'unknown', hostVendor: null, productName: null }) { Object.assign(this, { docker, store, netbox, version, hostInfo }); this.jobs = new Set(); this.pruneBlockers = new Set(); this.chains = new Map(); this.stopped = false; this.activeOperations = 0; this.volumeManager = new Volumes(docker, store); }
+  constructor(docker, store, netbox, version = packageInfo.version, hostInfo = { hostType: 'unknown', hostVendor: null, productName: null }) { Object.assign(this, { docker, store, netbox, version, hostInfo }); this.jobs = new Set(); this.pruneBlockers = new Set(); this.chains = new Map(); this.stopped = false; this.activeOperations = 0; this.volumeManager = new Volumes(docker, store); this.hostScripts = new HostScriptRunner(); this.hostScriptLibrary = new HostScriptLibrary(); }
   log(error) { console.error(JSON.stringify({ name: 'agent', level: 'error', version: this.version, msg: error.message })); }
   enqueue(key, work, { blocksPrune = true } = {}) {
     const job = (this.chains.get(key) || Promise.resolve()).then(work).catch(error => this.log(error)).finally(() => { this.jobs.delete(job); this.pruneBlockers.delete(job); if (this.chains.get(key) === job) this.chains.delete(key); });
@@ -18,6 +19,13 @@ export class Agent {
   async volumeBackup(name) { return this.volumeManager.backup(name); }
   async volumeRestore(name, sourceUrl, username, password) { return this.volumeManager.restore(name, sourceUrl, username, password); }
   async volumeBackupMetadata(id) { return this.volumeManager.downloadBackup(id); }
+  async hostScriptExec(content, env) { return this.hostScripts.exec(content, env); }
+  async hostScriptList() { return this.hostScriptLibrary.list(); }
+  async hostScriptGet(id) { return this.hostScriptLibrary.get(id); }
+  async hostScriptCreate(data) { return this.hostScriptLibrary.create(data); }
+  async hostScriptUpdate(id, data) { return this.hostScriptLibrary.update(id, data); }
+  async hostScriptDelete(id) { return this.hostScriptLibrary.remove(id); }
+  async hostScriptRun(id, env) { return this.hostScripts.exec((await this.hostScriptLibrary.get(id)).content, env); }
   async volumeChange(method, data) {
     if (this.pruning) throw Object.assign(Error('Prune is in progress'), { statusCode: 409 });
     this.activeOperations++;
@@ -49,6 +57,7 @@ export class Agent {
     const output = { message: 'netbox-saashup-agent', configured: this.store.config.netbox_token ? 'ok' : 'nok', version: this.version, ...this.hostInfo, containerId: process.env.HOSTNAME, sshKeysEnabled: Boolean(process.env.SSH_AUTHORIZED_KEYS_FILE), uptime: { system: systemUptime(), agent: process.uptime() } };
     try { output.docker = await this.docker.version(); output.dockerInfo = await this.docker.info(); const { flows, ...config } = this.store.config; output.config = config; } catch { output.docker = 'error'; output.configured = 'socket error'; }
     output.volumeQuotas = await this.volumeManager.capabilities();
+    output.hostScripts = await this.hostScripts.capabilities();
     return output;
   }
   async recreationTarget(id) {
