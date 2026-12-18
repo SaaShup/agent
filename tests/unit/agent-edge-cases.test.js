@@ -455,3 +455,16 @@ test('failed disconnect persistence restores the active connection and access ru
   assert.equal(store.registries, previous.registries);
   assert.equal(store.accessControl, previous.accessControl);
 });
+
+test('recreation preserves existing supplementary groups when an older manager omits them', async t => {
+  const { agent, docker } = setup(t);
+  env(t, 'HOSTNAME', 'different-agent');
+  let options;
+  const old = { inspect: async () => ({ ...inspect(), HostConfig: { GroupAdd: ['989', 'video'] } }), stop: async () => {}, rename: async () => {}, start: async () => {}, remove: async () => {} };
+  docker.getContainer = () => old;
+  docker.createContainer = async value => { options = value; return { start: async () => { throw Error('stop test'); }, remove: async () => {} }; };
+  for (const [groups, expected] of [[undefined, ['989', 'video']], [[], []], [['123', 'audio'], ['123', 'audio']]]) {
+    await assert.rejects(agent.write('PUT', 'containers', { id: 2, name: 'demo', ContainerID: 'original', operation: 'recreate', group_add: groups }), /stop test/);
+    assert.deepEqual(options.HostConfig.GroupAdd, expected);
+  }
+});

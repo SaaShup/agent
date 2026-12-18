@@ -905,3 +905,19 @@ test('an interrupted source HTTP response fails restore and removes the helper',
  await assert.rejects(manager.restore('destination', `http://127.0.0.1:${source.address().port}/archive`));
  assert.equal(removed, true);
 });
+
+test('HTTP container creation and recreation validate and apply supplementary groups', async t => {
+ const { api, agent, calls } = await setup(t);
+ for (const method of ['POST', 'PUT']) {
+  const data = { id: 7, name: 'demo', state: 'none', ContainerID: 'abc', operation: 'recreate', image: { name: 'nginx', version: 'alpine', ImageID: 'sha256:image' }, group_add: ['989', 'video'] };
+  const before = calls.length;
+  assert.equal((await api('/api/engine/containers', method, { data })).status, 202);
+  await Promise.all(agent.jobs);
+  assert.deepEqual(calls.slice(before).find(call => call.path === '/containers/create').body.HostConfig.GroupAdd, ['989', 'video']);
+  const count = calls.length;
+  const response = await api('/api/engine/containers', method, { data: { ...data, group_add: '989' } });
+  assert.equal(response.status, 400);
+  assert.match((await response.json()).message, /group_add/);
+  assert.equal(calls.length, count);
+ }
+});

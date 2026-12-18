@@ -35,8 +35,8 @@ aside { width: 252px; background: var(--surface); border-right: 1px solid var(--
 nav a { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 15px; margin: 5px 0; border: 1px solid transparent; border-radius: 11px; color: #526b80; font-weight: 550; }
 nav a:hover { background: #f1f9ff; color: var(--blue-dark); }
 nav a[aria-current=page] { color: #075f91; background: #eaf6ff; border-color: #ceeafa; box-shadow: inset 3px 0 var(--blue); }
-nav span { font-size: 11px; background: #edf4f8; border-radius: 6px; min-width: 25px; padding: 3px 7px; text-align: center; font-weight: 650; }
-nav a[aria-current=page] span { background: #d3edfc; color: #075f91; }
+nav span { font-size: 11px; background: #0965bd; color: #fff; border-radius: 6px; min-width: 25px; padding: 3px 7px; text-align: center; font-weight: 650; }
+nav a[aria-current=page] span { background: #084f99; color: #fff; }
 .sidebar-foot { margin-top: auto; padding: 24px 14px 0; font-size: 12px; color: #526b80; }
 .sidebar-foot > a { display: block; margin: 17px 0; }
 .sidebar-foot a:hover { color: var(--blue-dark); }
@@ -208,8 +208,10 @@ main.documentation { margin-left: 0; }
 [data-theme="dark"] nav a { color: var(--muted); }
 [data-theme="dark"] nav a:hover, [data-theme="dark"] button:hover { background: #20394e; color: var(--ink); }
 [data-theme="dark"] nav a[aria-current=page], [data-theme="dark"] .tabs button[aria-pressed=true] { background: #163b55; border-color: #285675; color: #8ad9ff; }
-[data-theme="dark"] nav span, [data-theme="dark"] .badge { background: #263e53; color: #d4e8f8; }
-[data-theme="dark"] nav a[aria-current=page] span, [data-theme="dark"] .resource-usage .usage-count { background: #25516e; color: #b6e7ff; }
+[data-theme="dark"] nav span { background: #286fc2; color: #fff; }
+[data-theme="dark"] .badge { background: #263e53; color: #d4e8f8; }
+[data-theme="dark"] nav a[aria-current=page] span { background: #3685d7; color: #fff; }
+[data-theme="dark"] .resource-usage .usage-count { background: #25516e; color: #b6e7ff; }
 [data-theme="dark"] .section-heading h2 span, [data-theme="dark"] .config-group summary, [data-theme="dark"] .tabs button:hover { background: #1a3045; color: var(--ink); }
 [data-theme="dark"] .action-accent { color: #9ddcff; background: #173b56; border-color: #315e7c; }
 [data-theme="dark"] .action-positive, [data-theme="dark"] .badge.running, [data-theme="dark"] .badge.health-healthy { color: #8fe1b7; background: #193e35; border-color: #35624f; }

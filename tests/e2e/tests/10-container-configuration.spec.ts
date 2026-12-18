@@ -112,7 +112,7 @@ test('action icons retain accessible names and configuration fits mobile screens
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('the agent has no recreation controls while other containers remain editable', async ({ page }) => {
+test('the agent configuration can be edited but cannot be applied by itself', async ({ page }) => {
   const agentContainer = { ...container, Id: 'a'.repeat(64), Name: '/agent' };
   await page.route('**/info', async route => {
     const response = await route.fetch();
@@ -123,8 +123,12 @@ test('the agent has no recreation controls while other containers remain editabl
   const agent = page.locator('#containers-list .card[data-name="/agent"]');
   await expect(agent.getByRole('button', { name: 'Recreate', exact: true })).toHaveCount(0);
   await agent.getByRole('button', { name: 'Configuration', exact: true }).click();
-  await expect(agent).toContainText('The agent cannot recreate its own container.');
-  await expect(agent.getByRole('button', { name: 'Edit configuration', exact: true })).toHaveCount(0);
+  await agent.getByRole('button', { name: 'Edit configuration', exact: true }).click();
+  await expect(page.locator('#resource-hint')).toContainText('cannot apply it to its own container');
+  await expect(page.getByRole('button', { name: 'Copy configuration' })).toBeVisible();
+  await expect(page.locator('#resource-form button[type=submit]')).toBeHidden();
+  await page.locator('#resource-data').fill('{\"group_add\":[\"989\"]}');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   const app = page.locator('#containers-list .card[data-name="/configured-app"]');
   await app.getByRole('button', { name: 'Recreate', exact: true }).click();
   await expect(page.locator('#resource-dialog')).toBeVisible();

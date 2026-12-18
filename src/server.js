@@ -6,7 +6,7 @@ import { createReadStream } from 'node:fs';
 import { Transform, pipeline } from 'node:stream';
 import { authenticated, sameOrigin } from './auth.js';
 import { collect } from './docker.js';
-import { networkSubnet, resourceLimits } from './mapping.js';
+import { networkSubnet, resourceLimits, supplementaryGroups } from './mapping.js';
 import { metrics } from './metrics.js';
 import { terminals } from './terminal.js';
 import { hostSshKeys } from './host-ssh.js';
@@ -175,7 +175,7 @@ export function createServer(agent, tlsOptions) {
           terminal.recheck();
           Object.assign(agent.store.config, { netbox_url: value, id: url.searchParams.get('id') || '', netbox_token: url.searchParams.get('token') || '', endpoint: url.searchParams.get('endpoint') || '' }); await agent.store.save();
         }
-        if (type === 'containers' && (req.method === 'POST' || (req.method === 'PUT' && input.data?.operation === 'recreate'))) resourceLimits(input.data);
+        if (type === 'containers' && (req.method === 'POST' || (req.method === 'PUT' && input.data?.operation === 'recreate'))) { resourceLimits(input.data); supplementaryGroups(input.data?.group_add); }
         if (type === 'networks' && req.method === 'POST') networkSubnet(input.data?.subnet);
         if (req.method === 'PUT' && type === 'containers' && input.data?.operation === 'recreate') await agent.recreationTarget(input.data.ContainerID);
         // Volume errors must reach the caller before a volume can be attached.
