@@ -2401,6 +2401,270 @@
         }
       }
     },
+    "/api/engine/host/scripts": {
+      "get": {
+        "tags": [
+          "agent host"
+        ],
+        "summary": "List saved host scripts",
+        "description": "Returns each saved script's metadata (id, name, created_at, updated_at) without its content; fetch a single script by id to read its content.",
+        "responses": {
+          "200": {
+            "description": "Saved scripts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "agent host"
+        ],
+        "summary": "Save a new host script",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "data"
+                ],
+                "properties": {
+                  "data": {
+                    "type": "object",
+                    "required": [
+                      "name",
+                      "content"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "description": "Display name, up to 200 characters"
+                      },
+                      "content": {
+                        "type": "string",
+                        "description": "Shell script to save"
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "data": {
+                  "name": "Rotate logs",
+                  "content": "#!/bin/sh\nset -e\nfind /var/log -name '*.log' -mtime +30 -delete\n"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Script saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid name or content"
+          }
+        }
+      }
+    },
+    "/api/engine/host/scripts/{id}": {
+      "get": {
+        "tags": [
+          "agent host"
+        ],
+        "summary": "Get a saved host script, including its content",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved script",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Script not found"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "agent host"
+        ],
+        "summary": "Rename or edit a saved host script",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "data"
+                ],
+                "properties": {
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "description": "New display name, up to 200 characters"
+                      },
+                      "content": {
+                        "type": "string",
+                        "description": "New script content"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Script updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid name or content"
+          },
+          "404": {
+            "description": "Script not found"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "agent host"
+        ],
+        "summary": "Delete a saved host script",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Script deleted"
+          },
+          "404": {
+            "description": "Script not found"
+          }
+        }
+      }
+    },
+    "/api/engine/host/scripts/{id}/exec": {
+      "post": {
+        "tags": [
+          "agent host"
+        ],
+        "summary": "Run a saved host script and stream its output",
+        "description": "Same streaming behavior as POST /api/engine/host/scripts/exec, but runs a script already saved by id instead of ad hoc content.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "env": {
+                        "type": "object",
+                        "description": "Additional environment variables for the script, keyed by a valid variable name",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Streaming script output",
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "{\"stream\":\"stdout\",\"data\":\"provisioning on host1\\n\"}\n{\"exitCode\":0}\n"
+              }
+            }
+          },
+          "404": {
+            "description": "Script not found"
+          },
+          "503": {
+            "description": "Host script execution is disabled or the agent is missing nsenter"
+          }
+        }
+      }
+    },
     "/api/volumes/backups/{backup_id}/download": {
       "get": {
         "tags": [

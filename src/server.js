@@ -26,6 +26,18 @@ async function attachedSubnets(docker) {
     return networks.filter(n => ids.has(n.Id)).map(n => n.IPAM?.Config?.[0]?.Subnet).filter(Boolean);
   } catch { return []; }
 }
+// Streams a spawned script's stdout/stderr/exit code to the client as NDJSON,
+// shared by the ad hoc and stored-script run routes.
+async function streamScriptRun(res, child) {
+  if (res.destroyed) { child.kill(); return; }
+  res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+  res.flushHeaders();
+  const write = line => { if (!res.destroyed) res.write(`${JSON.stringify(line)}\n`); };
+  res.on('close', () => { if (!res.writableEnded) child.kill(); });
+  child.stdout.on('data', chunk => write({ stream: 'stdout', data: chunk.toString('utf8') }));
+  child.stderr.on('data', chunk => write({ stream: 'stderr', data: chunk.toString('utf8') }));
+  await new Promise(resolve => child.once('close', code => { write({ exitCode: code ?? -1 }); res.end(); resolve(); }));
+}
 async function body(req) {
   const chunks = []; let size = 0;
   for await (const chunk of req) { size += chunk.length; if (size > 1024 * 1024) throw Object.assign(new Error('Request body too large'), { statusCode: 413 }); chunks.push(chunk); }
@@ -221,19 +233,29 @@ export function createServer(agent, tlsOptions) {
         const url = new URL(result.download_path, `${protocol}://${host}`).toString();
         return send(res, 200, { url, backup_id: result.backup_id, created_at: result.created_at });
       }
+      if (route === '/api/engine/host/scripts') {
+        if (req.method === 'GET') return send(res, 200, await agent.hostScriptList());
+        if (req.method === 'POST') { const input = await body(req); return send(res, 201, await agent.hostScriptCreate(input.data || {})); }
+        res.setHeader('Allow', 'GET, POST'); return send(res, 405, { message: 'Method not allowed' });
+      }
       if (route === '/api/engine/host/scripts/exec') {
         if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return send(res, 405, { message: 'Host script execution requires POST' }); }
         const input = await body(req);
-        const child = await agent.hostScriptExec(input.data?.content, input.data?.env);
-        if (res.destroyed) { child.kill(); return; }
-        res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
-        res.flushHeaders();
-        const write = line => { if (!res.destroyed) res.write(`${JSON.stringify(line)}\n`); };
-        res.on('close', () => { if (!res.writableEnded) child.kill(); });
-        child.stdout.on('data', chunk => write({ stream: 'stdout', data: chunk.toString('utf8') }));
-        child.stderr.on('data', chunk => write({ stream: 'stderr', data: chunk.toString('utf8') }));
-        await new Promise(resolve => child.once('close', code => { write({ exitCode: code ?? -1 }); res.end(); resolve(); }));
-        return;
+        return streamScriptRun(res, await agent.hostScriptExec(input.data?.content, input.data?.env));
+      }
+      const storedScriptExec = route.match(/^\/api\/engine\/host\/scripts\/([^/]+)\/exec$/);
+      if (storedScriptExec) {
+        if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return send(res, 405, { message: 'Host script execution requires POST' }); }
+        const input = await body(req);
+        return streamScriptRun(res, await agent.hostScriptRun(decodeURIComponent(storedScriptExec[1]), input.data?.env));
+      }
+      const storedScript = route.match(/^\/api\/engine\/host\/scripts\/([^/]+)$/);
+      if (storedScript) {
+        const id = decodeURIComponent(storedScript[1]);
+        if (req.method === 'GET') return send(res, 200, await agent.hostScriptGet(id));
+        if (req.method === 'PATCH') { const input = await body(req); return send(res, 200, await agent.hostScriptUpdate(id, input.data || {})); }
+        if (req.method === 'DELETE') { await agent.hostScriptDelete(id); return send(res, 200, {}); }
+        res.setHeader('Allow', 'GET, PATCH, DELETE'); return send(res, 405, { message: 'Method not allowed' });
       }
       if (route === '/api/engine/volumes/restore') {
         if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return send(res, 405, { message: 'Volume restore requires POST' }); }

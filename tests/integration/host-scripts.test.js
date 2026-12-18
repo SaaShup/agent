@@ -82,3 +82,66 @@ test('kills the script when the client disconnects mid-stream', async t => {
   midStream.emit('close', 137);
   await new Promise(resolve => setImmediate(resolve));
 });
+
+test('lists and creates stored scripts, and rejects other methods', async t => {
+  const calls = [];
+  const agent = {
+    hostScriptList: async () => { calls.push(['list']); return [{ id: '1', name: 'a' }]; },
+    hostScriptCreate: async data => { calls.push(['create', data]); return { id: '1', ...data }; },
+  };
+  const server = createServer(agent);
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const url = `http://127.0.0.1:${server.address().port}/api/engine/host/scripts`;
+  const listed = await fetch(url, { headers: { authorization } });
+  assert.equal(listed.status, 200);
+  assert.deepEqual(await listed.json(), [{ id: '1', name: 'a' }]);
+  const created = await fetch(url, { method: 'POST', headers: { authorization, 'content-type': 'application/json' }, body: JSON.stringify({ data: { name: 'n', content: 'echo hi' } }) });
+  assert.equal(created.status, 201);
+  assert.deepEqual(await created.json(), { id: '1', name: 'n', content: 'echo hi' });
+  assert.deepEqual(calls, [['list'], ['create', { name: 'n', content: 'echo hi' }]]);
+  const denied = await fetch(url, { method: 'DELETE', headers: { authorization } });
+  assert.equal(denied.status, 405); assert.equal(denied.headers.get('allow'), 'GET, POST');
+});
+
+test('gets, updates and deletes a stored script by id, and rejects other methods', async t => {
+  const calls = [];
+  const agent = {
+    hostScriptGet: async id => { calls.push(['get', id]); return { id, name: 'a', content: 'echo hi' }; },
+    hostScriptUpdate: async (id, data) => { calls.push(['update', id, data]); return { id, ...data }; },
+    hostScriptDelete: async id => { calls.push(['delete', id]); return {}; },
+  };
+  const server = createServer(agent);
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const url = `http://127.0.0.1:${server.address().port}/api/engine/host/scripts/abc-123`;
+  const got = await fetch(url, { headers: { authorization } });
+  assert.equal(got.status, 200);
+  assert.deepEqual(await got.json(), { id: 'abc-123', name: 'a', content: 'echo hi' });
+  const updated = await fetch(url, { method: 'PATCH', headers: { authorization, 'content-type': 'application/json' }, body: JSON.stringify({ data: { name: 'b' } }) });
+  assert.equal(updated.status, 200);
+  assert.deepEqual(await updated.json(), { id: 'abc-123', name: 'b' });
+  const updatedNoData = await fetch(url, { method: 'PATCH', headers: { authorization } });
+  assert.equal(updatedNoData.status, 200);
+  const deleted = await fetch(url, { method: 'DELETE', headers: { authorization } });
+  assert.equal(deleted.status, 200);
+  assert.deepEqual(await deleted.json(), {});
+  assert.deepEqual(calls, [['get', 'abc-123'], ['update', 'abc-123', { name: 'b' }], ['update', 'abc-123', {}], ['delete', 'abc-123']]);
+  const denied = await fetch(url, { method: 'POST', headers: { authorization } });
+  assert.equal(denied.status, 405); assert.equal(denied.headers.get('allow'), 'GET, PATCH, DELETE');
+});
+
+test('runs a stored script by id and streams its output like the ad hoc endpoint', async t => {
+  let child; const calls = [];
+  const agent = { hostScriptRun: async (id, env) => { calls.push({ id, env }); child = fakeChild(); setImmediate(() => { child.stdout.write('hi\n'); child.emit('close', 0); }); return child; } };
+  const server = createServer(agent);
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const url = `http://127.0.0.1:${server.address().port}/api/engine/host/scripts/abc-123/exec`;
+  const denied = await fetch(url, { headers: { authorization } });
+  assert.equal(denied.status, 405); assert.equal(denied.headers.get('allow'), 'POST');
+  const response = await fetch(url, { method: 'POST', headers: { authorization, 'content-type': 'application/json' }, body: JSON.stringify({ data: { env: { A: '1' } } }) });
+  assert.equal(response.status, 200);
+  assert.deepEqual(calls, [{ id: 'abc-123', env: { A: '1' } }]);
+  assert.deepEqual(await lines(response), [{ stream: 'stdout', data: 'hi\n' }, { exitCode: 0 }]);
+});

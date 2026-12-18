@@ -67,7 +67,24 @@ network access accordingly, as for quotas.
 For an agent running directly on the host, set `HOST_EXEC_ROOT=/`: the script
 then runs directly, without `nsenter`.
 
-## Run a script
+## Two ways to run a script
+
+There are two independent routes, kept on purpose rather than one replacing
+the other, because they serve different needs:
+
+- **Ad hoc**: `POST /api/engine/host/scripts/exec` runs a script that is
+  never stored anywhere. It exists only as the request body, runs once, and
+  is gone — nothing is written under DATAPATH, and the temporary file used to
+  exec it on the host is removed as soon as the run ends. This is for
+  one-off work: trying out a command, debugging, running something you will
+  never need again. Forcing a save before every run would add friction for
+  no benefit here.
+- **Saved scripts** (the CRUD below): a script is stored under DATAPATH and
+  can be run again by id, any number of times, without retyping or
+  re-pasting it. This is for anything run more than once: recurring
+  maintenance, runbooks, procedures an on-call engineer reaches for by name.
+
+### Ad hoc run
 
 ```
 POST /api/engine/host/scripts/exec
@@ -82,3 +99,21 @@ Closing the connection kills the script, including any process it forked
 (e.g. `sleep`, or a command it ran in the background): the spawned process is
 the leader of its own process group, and closing the connection signals that
 whole group, not just the top-level interpreter.
+
+### Saved scripts
+
+A script can be saved under DATAPATH (one JSON file per script, mode
+`0600`) and run again by id later:
+
+```
+GET    /api/engine/host/scripts            list saved scripts (no content)
+POST   /api/engine/host/scripts            {"data": {"name": "...", "content": "..."}}
+GET    /api/engine/host/scripts/{id}       fetch one script, with its content
+PATCH  /api/engine/host/scripts/{id}       {"data": {"name": "...", "content": "..."}}  (either field optional)
+DELETE /api/engine/host/scripts/{id}
+POST   /api/engine/host/scripts/{id}/exec  {"data": {"env": {...}}}  (same streaming response as the ad hoc run)
+```
+
+`name` and `content` go through the same validation as an ad hoc run (content
+non-empty, not a plain root-wipe). The web UI's "Host scripts" tab lists
+saved scripts with Load/Run/Delete actions, alongside the ad hoc form.
