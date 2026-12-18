@@ -13,7 +13,7 @@ const container = {
   HostConfig: {
     RestartPolicy: { Name: 'unless-stopped', MaximumRetryCount: 0 },
     PortBindings: { '8080/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] },
-    Memory: 536870912, NanoCpus: 1500000000, CapDrop: ['NET_RAW'],
+    Memory: 536870912, NanoCpus: 1500000000, CapDrop: ['NET_RAW'], GroupAdd: ['989', 'video'],
     ReadonlyRootfs: true, NetworkMode: 'app-net', SecurityOpt: ['no-new-privileges'],
     LogConfig: { Type: 'json-file', Config: { 'max-size': '10m' } },
   },
@@ -60,7 +60,7 @@ test('configuration groups show actual settings and render metadata safely', asy
   for (const title of ['Environment', 'Ports', 'Mounts', 'Networks', 'Labels', 'Resources', 'Security', 'Logging', 'Health check']) {
     await view.locator('summary').filter({ hasText: new RegExp(`^${title}$`) }).click();
   }
-  for (const text of ['a=b', '127.0.0.1:18080', 'Not published', 'app-data', 'read-only', '172.20.0.2', 'platform', '536870912', '1.5', 'NET_RAW', 'max-size', '10m', 'healthcheck']) {
+  for (const text of ['a=b', '127.0.0.1:18080', 'Not published', 'app-data', 'read-only', '172.20.0.2', 'platform', '536870912', '1.5', '989, video', 'NET_RAW', 'max-size', '10m', 'healthcheck']) {
     await expect(view).toContainText(text);
   }
   await expect(view.locator('img')).toHaveCount(0);
@@ -82,6 +82,7 @@ test('configuration editor submits changed supported settings through recreation
   expect(data.binds[0].read_only).toBe(true);
   expect(data.memory_limit).toBe(536870912);
   expect(data.cpu_limit).toBe(1.5);
+  expect(data.group_add).toEqual(['989', 'video']);
   data.memory_limit = 268435456;
   data.cpu_limit = 0.5;
   expect(data.env.find((e: { var_name: string }) => e.var_name === 'WITH_EQUALS').value).toBe('a=b');
@@ -112,7 +113,7 @@ test('action icons retain accessible names and configuration fits mobile screens
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('the agent has no recreation controls while other containers remain editable', async ({ page }) => {
+test('the agent configuration can be edited but cannot be applied by itself', async ({ page }) => {
   const agentContainer = { ...container, Id: 'a'.repeat(64), Name: '/agent' };
   await page.route('**/info', async route => {
     const response = await route.fetch();
@@ -123,8 +124,12 @@ test('the agent has no recreation controls while other containers remain editabl
   const agent = page.locator('#containers-list .card[data-name="/agent"]');
   await expect(agent.getByRole('button', { name: 'Recreate', exact: true })).toHaveCount(0);
   await agent.getByRole('button', { name: 'Configuration', exact: true }).click();
-  await expect(agent).toContainText('The agent cannot recreate its own container.');
-  await expect(agent.getByRole('button', { name: 'Edit configuration', exact: true })).toHaveCount(0);
+  await agent.getByRole('button', { name: 'Edit configuration', exact: true }).click();
+  await expect(page.locator('#resource-hint')).toContainText('cannot apply it to its own container');
+  await expect(page.getByRole('button', { name: 'Copy configuration' })).toBeVisible();
+  await expect(page.locator('#resource-form button[type=submit]')).toBeHidden();
+  await page.locator('#resource-data').fill('{\"group_add\":[\"989\"]}');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   const app = page.locator('#containers-list .card[data-name="/configured-app"]');
   await app.getByRole('button', { name: 'Recreate', exact: true }).click();
   await expect(page.locator('#resource-dialog')).toBeVisible();

@@ -127,3 +127,17 @@ test('Prometheus status labels remain identical as containers age and retain hea
  container.Status='Up 5 minutes (unhealthy)';const unhealthy=await metrics(agent);
  container.Status='Up 5 minutes (healthy)';assert.notEqual(await metrics(agent),unhealthy);
 });
+
+test('supplementary groups round trip and support multiple numeric IDs and names', () => {
+ const record = containerRecord({ HostConfig: { GroupAdd: ['989', 'video'] } }, 1);
+ assert.deepEqual(record.group_add, ['989', 'video']);
+ for (const full of [false, true]) {
+  assert.deepEqual(createOptions({ name: 'demo', image: { name: 'alpine' }, group_add: record.group_add }, full).HostConfig.GroupAdd, ['989', 'video']);
+  assert.deepEqual(createOptions({ name: 'demo', image: { name: 'alpine' }, group_add: [] }, full).HostConfig.GroupAdd, []);
+  assert.equal(createOptions({ name: 'demo', image: { name: 'alpine' } }, full).HostConfig.GroupAdd, undefined);
+ }
+ assert.deepEqual(containerRecord({}, 1).group_add, []);
+ for (const group_add of [null, '989', [989], [''], ['   '], ['a\0b']]) {
+  assert.throws(() => createOptions({ image: { name: 'alpine' }, group_add }), { statusCode: 400, message: /group_add/ });
+ }
+});

@@ -3000,6 +3000,18 @@
                 "default": 0,
                 "description": "Optional CPU limit in CPU cores (fractional values supported, e.g. 0.5). Omitted or 0 means unlimited. Converted to Docker NanoCpus by rounding cores multiplied by 1000000000; positive values must produce a positive safe integer. Applied on creation or recreation.",
                 "example": 1.5
+              },
+              "group_add": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Supplementary group names or numeric IDs. On recreation, omission preserves existing groups; an empty array removes them.",
+                "example": [
+                  "989",
+                  "video"
+                ]
               }
             }
           }
@@ -3213,6 +3225,18 @@
                 "default": 0,
                 "description": "Optional CPU limit in CPU cores (fractional values supported, e.g. 0.5). Omitted or 0 means unlimited. Converted to Docker NanoCpus by rounding cores multiplied by 1000000000; positive values must produce a positive safe integer. Applied on creation or recreation.",
                 "example": 1.5
+              },
+              "group_add": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Supplementary group names or numeric IDs. On recreation, omission preserves existing groups; an empty array removes them.",
+                "example": [
+                  "989",
+                  "video"
+                ]
               }
             }
           }
@@ -4062,7 +4086,7 @@
           "stdout"
         ],
         "example": {
-          "stdout": "total 10\ndrwxr-xr-x  24 user group    768 avr 30 09:57 ./\ndrwxr-xr-x  13 user group    416 mar 13 17:54 ../\ndrwxr-xr-x 435 user group  13920 fév 21 18:10 test1/\n-rw-r--r--   1 user group 250200 avr 30 09:57 file1.json\n"
+          "stdout": "total 10\ndrwxr-xr-x  24 user group    768 avr 30 09:57 ./\ndrwxr-xr-x  13 user group    416 mar 13 17:54 ../\ndrwxr-xr-x 435 user group  13920 f\u00e9v 21 18:10 test1/\n-rw-r--r--   1 user group 250200 avr 30 09:57 file1.json\n"
         }
       },
       "LogsApiContainers200ResponseBody": {

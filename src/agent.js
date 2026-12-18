@@ -189,6 +189,8 @@ export class Agent {
         if (d.operation === 'recreate') {
           const options = createOptions(d, true);
           const original = await this.recreationTarget(d.ContainerID);
+          // Older managers do not send group_add; retain the running container's groups.
+          if (d.group_add === undefined) options.HostConfig.GroupAdd = original.HostConfig?.GroupAdd;
           c = this.docker.getContainer(original.Id);
           const backup = `${d.name}-${Date.now()}`;
           if (original.State.Running) await c.stop();
