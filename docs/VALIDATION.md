@@ -102,7 +102,7 @@ NETWORK=nda-ui_default BASE_URL=http://agent:1880 tests/e2e/run.sh
 DOCKER_VERSION=29.5.2 docker compose -p nda-ui -f tests/compat/docker-compose.yml down -v
 ```
 
-The release browser run uses `npx playwright test --retries=0` in the matching official Playwright image. CI may retry once and retains traces on failure. The Docker matrix runs all 15 Hurl files per version, plus authenticated WebSocket checks (TTY command, interactive stdin/resize, non-TTY stderr/exit status), registry push/pull, event synchronization following a daemon restart, actual self-recreation, and NetBox callbacks/journals. Polling changes request counts between successful runs.
+The release browser run uses `npx playwright test --retries=0` in the matching official Playwright image. CI may retry once and retains traces on failure. The Docker matrix runs all 15 Hurl files per version, plus authenticated WebSocket checks (TTY command, interactive stdin/resize, non-TTY stderr/exit status), registry push/pull, event synchronization following a daemon restart, self-stop on recreation requests, and NetBox callbacks/journals. Polling changes request counts between successful runs.
 
 ## Scope and remaining verification
 

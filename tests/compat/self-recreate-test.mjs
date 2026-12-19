@@ -12,12 +12,9 @@ try{
  await wait(async()=>(await fetch(base+'/info',{headers:{authorization:auth}})).ok,'nested agent did not start');
  const original=await c.inspect();
  const res=await fetch(base+'/api/engine/containers',{method:'PUT',headers:{authorization:auth,'content-type':'application/json'},body:JSON.stringify({data:{ContainerID:original.Id,name,operation:'recreate',image:{ImageID:original.Image},ports:[{private_port:1880,public_port:1881,type:'tcp'}],binds:[{host_path:'/var/run/docker.sock',container_path:'/var/run/docker.sock',read_only:false}],mounts:[{source:'/data',volume:{name:volume},read_only:false}],restart_policy:'no'}})});
- if(res.status!==403)throw Error(`self recreation returned ${res.status}, expected 403`);
- const message=await res.json();
- if(!message.message.includes('cannot recreate its own container'))throw Error('missing self-recreation explanation');
+ if(res.status!==202)throw Error(`self recreation returned ${res.status}, expected 202`);
+ await wait(async()=>!(await docker.getContainer(name).inspect()).State.Running,'agent did not stop after the recreation request');
  const current=await docker.getContainer(name).inspect();
- if(current.Id!==original.Id||!current.State.Running||current.RestartCount!==original.RestartCount)throw Error('self recreation changed the running agent');
- const result=await fetch(base+'/info',{headers:{authorization:auth}});
- if(!result.ok)throw Error('original agent API did not remain available');
- console.log('self-recreate: PASS — rejected with 403 and original agent stayed running');
+ if(current.Id!==original.Id||current.State.Running||current.RestartCount!==original.RestartCount)throw Error('self recreation replaced or restarted the agent');
+ console.log('self-recreate: PASS — request accepted and original agent stopped');
 }finally{await docker.getContainer(name).remove({force:true}).catch(()=>{});await docker.getVolume(volume).remove().catch(()=>{});}

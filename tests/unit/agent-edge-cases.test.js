@@ -273,14 +273,18 @@ test('image pulls merge existing registry images and archive ID changes even wit
   await assert.rejects(agent.write('POST', 'images', data), /stream failed/);
 });
 
-test('self recreation is blocked even when the old helper flag is set', async t => {
+test('self recreation stops the original container without creating a replacement', async t => {
   const { agent, docker, requests } = setup(t);
   env(t, 'HOSTNAME', 'orig'); env(t, 'AGENT_RECREATE_HELPER', '1');
-  docker.getContainer = () => ({ inspect: async () => inspect() });
-  await assert.rejects(agent.write('PUT', 'containers', { id: 2, ContainerID: 'demo', operation: 'recreate' }), /cannot recreate its own container/);
+  const stopped = [];
+  docker.getContainer = id => ({ inspect: async () => inspect(), stop: async () => { stopped.push(id); } });
+  docker.createContainer = () => { throw Error('must not recreate'); };
+  await agent.write('PUT', 'containers', { id: 2, ContainerID: 'demo', operation: 'recreate', memory_limit: -1 });
+  assert.deepEqual(stopped, ['original']);
   assert.equal(agent.activeOperations, 0);
-  assert.ok(requests.some(r => r[0] === 'journal' && r[3] === 'danger'));
+  assert.ok(requests.some(r => r[0] === 'journal' && r[4] === 'operation stop: ok'));
   delete process.env.HOSTNAME;
+  assert.equal(agent.isOwnContainer(inspect()), false);
   assert.equal((await agent.recreationTarget('demo')).Id, 'original');
 });
 

@@ -84,12 +84,12 @@ test('invalid HTTP limits return 400 before enqueueing or touching the original 
    assert.equal(response.status, 400);
    assert.match((await response.json()).message, /memory_limit|cpu_limit/);
    assert.equal(agent.jobs.size, 0);
-   assert.equal(calls.length, before);
+   assert.ok(calls.slice(before).every(call => call.method === 'GET' && call.path.endsWith('/json')));
   }
  }
  await assert.rejects(agent.write('PUT', 'containers', { ContainerID: 'abc', operation: 'recreate', memory_limit: -1 }), { statusCode: 400 });
  await assert.rejects(agent.write('POST', 'containers', { name: 'demo', state: 'none', cpu_limit: -1 }), { statusCode: 400 });
- assert.equal(calls.length, 0);
+ assert.ok(calls.every(call => call.method === 'GET' && call.path.endsWith('/json')));
  assert.equal(agent.activeOperations, 0);
 });
 test('invalid HTTP network subnets return 400 before enqueueing or reaching Engine', async t => {
@@ -262,22 +262,46 @@ for (const status of [405, 400, 401, 403, 404, 500]) {
 }
 
 test('forced image changes archive the prior record and publish a new version',async t=>{const {agent,callbacks}=await setup(t);await agent.write('POST','images',{id:8,name:'nginx',version:'alpine',ImageID:'sha256:oldimage',Digest:'sha256:old',force:true,registry:{id:3,name:'registry',serveraddress:'https://registry'},display:'nginx:alpine'});assert.ok(callbacks.some(x=>x.method==='PATCH'&&x.url==='/api/plugins/docker/images/'&&x.body[0].version==='oldimage'));assert.ok(callbacks.some(x=>x.method==='POST'&&x.url==='/api/plugins/docker/images/'&&x.body.ImageID==='sha256:image'));assert.equal(agent.store.registries[0].images[0],'nginx:alpine');});
-test('self recreation is rejected over HTTP for both ID and name without Docker mutations', async t => {
+test('self recreation is acknowledged and stops the agent for both ID and name', async t => {
  const { agent, api, calls } = await setup(t); const old = process.env.HOSTNAME;
  process.env.HOSTNAME = 'abc';
  try {
   assert.equal((await (await api('/info')).json()).containerId, 'abc');
   for (const ContainerID of ['abc', 'demo']) {
-   const response = await api('/api/engine/containers', 'PUT', { data: { ContainerID, name: 'demo', operation: 'recreate' } });
-   assert.equal(response.status, 403); assert.match((await response.json()).message, /cannot recreate its own container/);
+   const data = { ContainerID, name: 'demo', operation: 'recreate', memory_limit: -1 };
+   const response = await api('/api/engine/containers', 'PUT', { data });
+   assert.equal(response.status, 202); assert.deepEqual(await response.json(), { data });
+   await Promise.all(agent.jobs);
   }
   assert.equal(agent.jobs.size, 0);
-  assert.equal(calls.some(c => c.method !== 'GET'), false);
+  assert.equal(calls.filter(c => c.path === '/containers/abc/stop').length, 2);
+  assert.equal(calls.some(c => c.path === '/containers/create' || c.path.endsWith('/rename') || c.method === 'DELETE'), false);
   process.env.HOSTNAME = 'other-agent';
   assert.equal((await api('/api/engine/containers', 'PUT', { data: { ContainerID: 'abc', name: 'demo', operation: 'recreate', image: { ImageID: 'sha256:image' } } })).status, 202);
   await Promise.all(agent.jobs);
   assert.ok(calls.some(c => c.path === '/containers/create'));
  } finally { if (old === undefined) delete process.env.HOSTNAME; else process.env.HOSTNAME = old; }
+});
+test('self recreation acknowledges before its stop operation finishes', async t => {
+ const { agent, api, docker } = await setup(t); const old = process.env.HOSTNAME;
+ process.env.HOSTNAME = 'abc';
+ let entered, finish;
+ const stopped = new Promise(resolve => { entered = resolve; });
+ const pending = new Promise(resolve => { finish = resolve; });
+ const getContainer = docker.getContainer.bind(docker);
+ docker.getContainer = id => {
+  const container = getContainer(id);
+  container.stop = async () => { entered(); await pending; };
+  return container;
+ };
+ try {
+  const response = await api('/api/engine/containers', 'PUT', { data: { id: 7, ContainerID: 'demo', operation: 'recreate' } });
+  assert.equal(response.status, 202);
+  await stopped;
+  assert.equal(agent.jobs.size, 1);
+  finish();
+  await Promise.all(agent.jobs);
+ } finally { finish(); if (old === undefined) delete process.env.HOSTNAME; else process.env.HOSTNAME = old; }
 });
 test('startup reports restart, requests version refresh and loads registry associations',async t=>{const {agent,callbacks}=await setup(t);agent.start();await Promise.all(agent.jobs);assert.ok(callbacks.some(x=>x.url==='/api/extras/journal-entries/'&&x.body.comments==='agent restarted'));assert.ok(callbacks.some(x=>x.method==='PATCH'&&x.url==='/api/plugins/docker/hosts/'&&x.body[0].operation==='refresh'));assert.ok(callbacks.some(x=>x.method==='GET'&&x.url.includes('/api/plugins/docker/registries/')));});
 test('NetBox TLS rejects untrusted certificates unless DISABLE_SSL_CHECK is explicitly set',async t=>{
@@ -918,6 +942,6 @@ test('HTTP container creation and recreation validate and apply supplementary gr
   const response = await api('/api/engine/containers', method, { data: { ...data, group_add: '989' } });
   assert.equal(response.status, 400);
   assert.match((await response.json()).message, /group_add/);
-  assert.equal(calls.length, count);
+  assert.ok(calls.slice(count).every(call => call.method === 'GET' && call.path.endsWith('/json')));
  }
 });
