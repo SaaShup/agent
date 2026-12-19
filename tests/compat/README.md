@@ -22,7 +22,7 @@ Each version runs:
 3. Authenticated WebSocket exec using the preserved byte-code protocol.
 4. Daemon restart, API recovery and an out-of-band pause event callback **before restarting the agent**, proving event-stream reconnection.
 5. A disposable authenticated registry, fixture image import/push, agent pull and registry/image association.
-6. A nested instance of the production agent rejecting self-recreation with HTTP 403 while remaining available. The harness loads the image into dind first.
+6. A nested instance of the production agent accepting a self-recreation request and stopping the original container without replacing it. The harness loads the image into dind first.
 7. An isolated NetBox create callback and success journal contract after reseeding configuration.
 
 `recreate-integrity-test.mjs` also runs after reseeding configuration. It verifies

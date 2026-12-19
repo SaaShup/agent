@@ -61,12 +61,9 @@ export class Agent {
     return output;
   }
   async recreationTarget(id) {
-    const original = await this.docker.getContainer(id).inspect();
-    if (process.env.HOSTNAME && original.Id.startsWith(process.env.HOSTNAME)) {
-      throw Object.assign(new Error('The agent cannot recreate its own container'), { statusCode: 403 });
-    }
-    return original;
+    return this.docker.getContainer(id).inspect();
   }
+  isOwnContainer(container) { return Boolean(process.env.HOSTNAME && container.Id.startsWith(process.env.HOSTNAME)); }
   async usage() { return usage(await diskUsage(this.docker)); }
   async registries(syncManager = true, registration) {
     const refresh = (this.registryRefresh || Promise.resolve()).catch(() => {}).then(async () => {
@@ -185,10 +182,17 @@ export class Agent {
       if (method === 'PUT' && type === 'volumes') await this.volumeChange('PUT', d);
       if (method === 'PUT' && type === 'containers' && d.ContainerID) {
         let c = this.docker.getContainer(d.ContainerID);
+        let original;
+        if (d.operation === 'recreate') {
+          original = await this.recreationTarget(d.ContainerID);
+          if (this.isOwnContainer(original)) {
+            d = { ...d, ContainerID: original.Id, operation: 'stop' };
+            c = this.docker.getContainer(original.Id);
+          }
+        }
         await this.netbox.journal('container', d.id, 'info', `operating ${d.operation}: pending`);
         if (d.operation === 'recreate') {
           const options = createOptions(d, true);
-          const original = await this.recreationTarget(d.ContainerID);
           // Older managers do not send group_add; retain the running container's groups.
           if (d.group_add === undefined) options.HostConfig.GroupAdd = original.HostConfig?.GroupAdd;
           c = this.docker.getContainer(original.Id);

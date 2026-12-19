@@ -175,16 +175,20 @@ export function createServer(agent, tlsOptions) {
           terminal.recheck();
           Object.assign(agent.store.config, { netbox_url: value, id: url.searchParams.get('id') || '', netbox_token: url.searchParams.get('token') || '', endpoint: url.searchParams.get('endpoint') || '' }); await agent.store.save();
         }
-        if (type === 'containers' && (req.method === 'POST' || (req.method === 'PUT' && input.data?.operation === 'recreate'))) { resourceLimits(input.data); supplementaryGroups(input.data?.group_add); }
+        let operationData = input.data;
+        if (req.method === 'PUT' && type === 'containers' && input.data?.operation === 'recreate') {
+          const target = await agent.recreationTarget(input.data.ContainerID);
+          if (agent.isOwnContainer(target)) operationData = { ...input.data, ContainerID: target.Id, operation: 'stop' };
+        }
+        if (type === 'containers' && (req.method === 'POST' || (req.method === 'PUT' && operationData?.operation === 'recreate'))) { resourceLimits(operationData); supplementaryGroups(operationData?.group_add); }
         if (type === 'networks' && req.method === 'POST') networkSubnet(input.data?.subnet);
-        if (req.method === 'PUT' && type === 'containers' && input.data?.operation === 'recreate') await agent.recreationTarget(input.data.ContainerID);
         // Volume errors must reach the caller before a volume can be attached.
         if (type === 'volumes' && req.method !== 'GET') { await agent.write(req.method, type, input.data); return send(res, 202, input); }
         // Preserve the original acknowledgment payload: body for writes, {} for reads.
         send(res, 202, input);
         agent.enqueue(`${type}:${input.data?.ContainerID || input.data?.name || ''}`, async () => {
           if (req.method !== 'GET') {
-            await agent.write(req.method, type, input.data);
+            await agent.write(req.method, type, operationData);
             if (req.method === 'DELETE' && type === 'endpoint') terminal.reset();
             else terminal.recheck();
             return;
